@@ -76,8 +76,9 @@ def parse_args():
                    default="both",
                    help="[general] reduced-cation shell(s): nn only, nnn only, both, "
                         "nnn_pref (NN <= nvac), nnn_strict (0 NN)")
-    p.add_argument("--red-per-vac", type=int, default=2,
-                   help="[general] reduced cations produced per vacancy (default: 2)")
+    p.add_argument("--red-per-vac", type=int, default=None,
+                   help="reduced cations produced per vacancy (default: 2; in --refine, "
+                        "the value recorded in config_info.txt)")
     p.add_argument("--max-red-combos", type=int, default=25,
                    help="[general] stratified sample budget per vacancy set")
     p.add_argument("--seed", type=int, default=42,
@@ -102,8 +103,9 @@ def parse_args():
     p.add_argument("--host-coord", type=int, nargs="+", default=None,
                    help="expected host-cation coordination numbers for anion sites "
                         "(e.g. 3 4); skips coord check if omitted")
-    p.add_argument("--symprec", type=float, default=1e-3,
-                   help="spglib symmetry tolerance (raise to 0.01-0.05 for relaxed slabs)")
+    p.add_argument("--symprec", type=float, default=None,
+                   help="spglib symmetry tolerance (default: 1e-3; in --refine, the value "
+                        "recorded in config_info.txt; raise to 0.01-0.05 for relaxed slabs)")
 
     # Refinement-mode arguments
     p.add_argument("--refine", default=None, metavar="CFG_DIR",

@@ -42,8 +42,8 @@ def validate_and_center(atoms, host, proxy, anion, strict=True):
         warn(f"unexpected species in the slab: {sorted(extra)} (ignored)")
 
     c = atoms.cell[2, 2]
-    if (abs(atoms.cell[2, 0]) > 1e-6 or abs(atoms.cell[2, 1]) > 1e-6
-            or abs(atoms.cell[0, 2]) > 1e-6 or abs(atoms.cell[1, 2]) > 1e-6):
+    if (abs(atoms.cell[2, 0]) > 1e-3 or abs(atoms.cell[2, 1]) > 1e-3
+            or abs(atoms.cell[0, 2]) > 1e-3 or abs(atoms.cell[1, 2]) > 1e-3):
         warn("the c axis is not orthogonal to the ab plane; assuming surface normal is ~z")
 
     # Largest cyclic gap in z = vacuum region.
@@ -176,11 +176,16 @@ def coordination_check(atoms, allowed_o, r_nn, host, allowed_coord, force=False)
     return coord
 
 
+def host_indices(atoms, host):
+    """Indices of all host-cation atoms (int array, ascending)."""
+    return np.flatnonzero(np.asarray(atoms.get_chemical_symbols()) == host)
+
+
 def shells_for_vacancy(atoms, o_index, r_nn, r_nnn, host):
     """Return (nn, nnn) host-atom indices for the anion site at `o_index`,
     using minimum-image distances. Host atoms beyond r_nnn are excluded by
     construction (never reduced-cation candidates)."""
-    ce_idx = np.array([a.index for a in atoms if a.symbol == host])
+    ce_idx = host_indices(atoms, host)
     d = atoms.get_distances(o_index, ce_idx, mic=True)
     nn = ce_idx[d < r_nn].tolist()
     nnn = ce_idx[(d >= r_nn) & (d < r_nnn)].tolist()

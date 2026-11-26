@@ -63,6 +63,142 @@ TAPAS/
     └── test_examples.sh           # smoke tests (dry-run, <10 s)
 ```
 
+**Module dependency graph** (`A -> B` means A imports from B):
+
+```
+tapas.py (root CLI)
+    │
+    ├─> general ─┬─> geometry ─> common
+    │            ├─> symmetry ─┐
+    │            └─> io ───────┤
+    └─> refine ──┬─> geometry ─┤
+                 ├─> symmetry ─┤
+                 └─> io ───────┘
+                               └─> common
+```
+
+The three leaf modules (`geometry`, `symmetry`, `io`) only depend on `common`; `general` and `refine` are the two orchestration layers; the root script owns the CLI (argument parsing and dispatch to `run_general` or `run_refine`).
+
+### Data and control flow
+
+The diagram below shows the two operating modes side by side. Both share the pre-processing stage at the top (geometry and symmetry modules) and the verified writer at the bottom; the red dashed block marks the three combinable approximate reductions that only apply in refinement mode.
+
+<p align="center">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 880" style="max-width:1040px;width:100%;height:auto" role="img" aria-label="Flow diagram of tapas. A pristine POSCAR enters a shared pre-processing stage, then splits into general enumeration on the left and refinement on the right, which rejoin at a verified writer that emits one cfg folder per unique configuration plus a summary.csv.">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <polygon points="0,0 10,5 0,10" fill="currentColor"/>
+    </marker>
+    <marker id="arrAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <polygon points="0,0 10,5 0,10" fill="#d64545"/>
+    </marker>
+  </defs>
+  <g font-size="12" fill="currentColor" font-family="system-ui, sans-serif">
+    <rect x="420" y="20" width="200" height="44" rx="6" fill="none" stroke="currentColor"/>
+    <text x="520" y="39" text-anchor="middle" font-weight="600">pristine slab POSCAR</text>
+    <text x="520" y="55" text-anchor="middle" opacity="0.7">(host + anion, no vacancies)</text>
+    <line x1="520" y1="64" x2="520" y2="92" stroke="currentColor" marker-end="url(#arr)"/>
+    <text x="212" y="86" font-size="11" opacity="0.6" font-style="italic">shared pre-processing (geometry.py, symmetry.py)</text>
+    <rect x="200" y="94" width="640" height="138" rx="8" fill="none" stroke="currentColor" stroke-dasharray="3 3" opacity="0.5"/>
+    <rect x="220" y="110" width="180" height="44" rx="5" fill="none" stroke="currentColor"/>
+    <text x="310" y="128" text-anchor="middle">validate_and_center</text>
+    <text x="310" y="144" text-anchor="middle" opacity="0.75">vacuum detect, z-shift</text>
+    <line x1="400" y1="132" x2="430" y2="132" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="432" y="110" width="180" height="44" rx="5" fill="none" stroke="currentColor"/>
+    <text x="522" y="128" text-anchor="middle">classify_anion_layers</text>
+    <text x="522" y="144" text-anchor="middle" opacity="0.75">surf, subsurf, inner</text>
+    <line x1="612" y1="132" x2="642" y2="132" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="644" y="110" width="180" height="44" rx="5" fill="none" stroke="currentColor"/>
+    <text x="734" y="128" text-anchor="middle">suggest_radii, coord check</text>
+    <text x="734" y="144" text-anchor="middle" opacity="0.75">r_nn, r_nnn</text>
+    <rect x="320" y="178" width="400" height="44" rx="5" fill="none" stroke="currentColor"/>
+    <text x="520" y="196" text-anchor="middle">symmetry_permutations (spglib)</text>
+    <text x="520" y="212" text-anchor="middle" opacity="0.75">atom-index perms for the pristine slab space group</text>
+    <line x1="520" y1="232" x2="520" y2="252" stroke="currentColor"/>
+    <line x1="260" y1="252" x2="780" y2="252" stroke="currentColor"/>
+    <line x1="260" y1="252" x2="260" y2="276" stroke="currentColor"/>
+    <line x1="780" y1="252" x2="780" y2="276" stroke="currentColor"/>
+    <rect x="80" y="276" width="360" height="30" rx="4" fill="currentColor" opacity="0.08"/>
+    <rect x="80" y="276" width="360" height="30" rx="4" fill="none" stroke="currentColor"/>
+    <text x="260" y="296" text-anchor="middle" font-weight="700" font-size="13">GENERAL ENUMERATION (default)</text>
+    <line x1="260" y1="306" x2="260" y2="328" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="80" y="330" width="360" height="60" rx="6" fill="none" stroke="currentColor"/>
+    <text x="260" y="350" text-anchor="middle" font-weight="600">enumerate candidate vacancy sets</text>
+    <text x="260" y="366" text-anchor="middle" opacity="0.75">C(allowed, nvac), filtered by</text>
+    <text x="260" y="381" text-anchor="middle" opacity="0.75">--mode, --min-vac-dist, --max-bonds-lost</text>
+    <line x1="260" y1="390" x2="260" y2="412" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="80" y="414" width="360" height="46" rx="6" fill="none" stroke="currentColor"/>
+    <text x="260" y="433" text-anchor="middle" font-weight="600">dedup vacancy sets under Stab(slab)</text>
+    <text x="260" y="449" text-anchor="middle" opacity="0.75">canonical lex-min over symmetry perms</text>
+    <line x1="260" y1="460" x2="260" y2="482" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="80" y="484" width="360" height="76" rx="6" fill="none" stroke="currentColor"/>
+    <text x="260" y="504" text-anchor="middle" font-weight="600">for each unique vacancy set:</text>
+    <text x="260" y="520" text-anchor="middle" opacity="0.75">build NN+NNN pool, split into pair-type strata,</text>
+    <text x="260" y="534" text-anchor="middle" opacity="0.75">sample ~--max-red-combos per set uniformly</text>
+    <text x="260" y="549" text-anchor="middle" opacity="0.75">(deterministic per-set seed from --seed)</text>
+    <line x1="260" y1="560" x2="260" y2="582" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="80" y="584" width="360" height="46" rx="6" fill="none" stroke="currentColor"/>
+    <text x="260" y="603" text-anchor="middle" font-weight="600">canonical dedup of (vac, red)</text>
+    <text x="260" y="619" text-anchor="middle" opacity="0.75">lex-min over symmetry perms, sha1 hash</text>
+    <rect x="600" y="276" width="360" height="30" rx="4" fill="currentColor" opacity="0.08"/>
+    <rect x="600" y="276" width="360" height="30" rx="4" fill="none" stroke="currentColor"/>
+    <text x="780" y="296" text-anchor="middle" font-weight="700" font-size="13">REFINEMENT (--refine CFG_DIR)</text>
+    <line x1="780" y1="306" x2="780" y2="328" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="600" y="330" width="360" height="60" rx="6" fill="none" stroke="currentColor"/>
+    <text x="780" y="350" text-anchor="middle" font-weight="600">parse CFG_DIR/config_info.txt</text>
+    <text x="780" y="366" text-anchor="middle" opacity="0.75">fixed vacancy indices, per-vacancy</text>
+    <text x="780" y="381" text-anchor="middle" opacity="0.75">NN/NNN pools (as recorded)</text>
+    <line x1="780" y1="390" x2="780" y2="412" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="600" y="414" width="360" height="46" rx="6" fill="none" stroke="currentColor"/>
+    <text x="780" y="433" text-anchor="middle" font-weight="600">build union pool (NN ∪ NNN excl.)</text>
+    <text x="780" y="449" text-anchor="middle" opacity="0.75">report |G|, |Stab(vac_set)|, pool orbits</text>
+    <line x1="780" y1="460" x2="780" y2="482" stroke="currentColor" marker-end="url(#arr)"/>
+    <g fill="#d64545" stroke="#d64545">
+      <rect x="600" y="484" width="360" height="130" rx="6" fill="none" stroke-dasharray="5 3"/>
+      <text x="780" y="502" text-anchor="middle" font-weight="700" fill="#d64545">optional reductions (combinable)</text>
+      <text x="612" y="522" opacity="0.95" fill="#d64545">· --balanced</text>
+      <text x="625" y="537" opacity="0.75" fill="#d64545">red_per_vac polarons per vacancy, own pool</text>
+      <text x="612" y="557" opacity="0.95" fill="#d64545">· --dedup-local</text>
+      <text x="625" y="572" opacity="0.75" fill="#d64545">canonicalize under Stab(vac_i) per vacancy</text>
+      <text x="612" y="592" opacity="0.95" fill="#d64545">· --pair-samples-per-type N</text>
+      <text x="625" y="607" opacity="0.75" fill="#d64545">N reps per pair-type class (needs both above)</text>
+    </g>
+    <line x1="780" y1="614" x2="780" y2="640" stroke="#d64545" marker-end="url(#arrAccent)"/>
+    <rect x="600" y="642" width="360" height="46" rx="6" fill="none" stroke="currentColor"/>
+    <text x="780" y="661" text-anchor="middle" font-weight="600">exhaustive enumeration of red-cations</text>
+    <text x="780" y="677" text-anchor="middle" opacity="0.75">canonical dedup, optional --min-red-dist filter</text>
+    <line x1="260" y1="630" x2="260" y2="710" stroke="currentColor"/>
+    <line x1="780" y1="688" x2="780" y2="710" stroke="currentColor"/>
+    <line x1="260" y1="710" x2="780" y2="710" stroke="currentColor"/>
+    <line x1="520" y1="710" x2="520" y2="738" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="320" y="740" width="400" height="62" rx="6" fill="none" stroke="currentColor"/>
+    <text x="520" y="760" text-anchor="middle" font-weight="600">write_config + write_config_info</text>
+    <text x="520" y="776" text-anchor="middle" opacity="0.75">POSCAR (anions removed, host3+ written as proxy),</text>
+    <text x="520" y="791" text-anchor="middle" opacity="0.75">config_info.txt (verified by coordinate matching)</text>
+    <line x1="520" y1="802" x2="520" y2="828" stroke="currentColor" marker-end="url(#arr)"/>
+    <rect x="320" y="830" width="400" height="42" rx="6" fill="none" stroke="currentColor"/>
+    <text x="520" y="850" text-anchor="middle" font-weight="600">out_dir/cfg_NNNNN/, out_dir/summary.csv</text>
+    <text x="520" y="865" text-anchor="middle" opacity="0.75">one folder per unique configuration</text>
+  </g>
+</svg>
+</p>
+
+### Programmatic use
+
+Every utility is importable from the package root:
+
+```python
+from tapas import (
+    symmetry_permutations, canonical_label, fingerprint_fallback,
+    validate_and_center, classify_anion_layers, suggest_radii,
+    shells_for_vacancy,
+    write_config, parse_config_info,
+    run_general, run_refine,
+)
+```
+
+Use these if you want to reuse pieces of the workflow from a notebook or your own script without going through the CLI.
+
 ## How it works
 
 ### General mode
@@ -162,7 +298,7 @@ As in general mode, one `cfg_NNNNN/` folder per unique configuration under `--ou
 
 ### `summary.csv`
 
-One row per configuration. Header rows document the command, timestamp, library versions and (in refinement mode) the source configuration.
+One row per configuration. Header rows document the command, timestamp, library versions, symmetry tolerance and number of symmetry operations (`# n_symops=`), and (in refinement mode) the source configuration. Any downstream step that recomputes canonical labels must use the same `symprec` and obtain the same `n_symops`.
 
 **General mode (default)** columns:
 
@@ -358,7 +494,7 @@ python tapas.py POSCAR_slab \
 | `--host-cation` | `Ce` | Symbol of the host cation that becomes reduced. |
 | `--proxy-cation` | `La` | Symbol of the proxy species written in the output POSCARs to represent a reduced cation. |
 | `--anion` | `O` | Symbol of the anion. Vacancies are placed on anion sites. |
-| `--red-per-vac` | `2` | Number of reduced cations produced per vacancy. For CeO2 each O vacancy releases 2 electrons, so the default is 2. |
+| `--red-per-vac` | `2` | Number of reduced cations produced per vacancy. For CeO2 each O vacancy releases 2 electrons, so the default is 2. In `--refine` the default is the value recorded in the input `config_info.txt`. |
 
 ### Vacancy selection (general mode)
 
@@ -390,7 +526,7 @@ python tapas.py POSCAR_slab \
 
 | Argument | Default | Description |
 |---|---|---|
-| `--symprec` | `1e-3` | spglib symmetry tolerance in Angstrom. Raise to `0.01` or `0.05` for pre-relaxed slabs where atomic positions are not exactly on symmetry sites. |
+| `--symprec` | `1e-3` | spglib symmetry tolerance in Angstrom. Raise to `0.01` or `0.05` for pre-relaxed slabs where atomic positions are not exactly on symmetry sites. In `--refine` the default is the value recorded in the input `config_info.txt`, so refinement uses the same symmetry group as the general run. |
 | `--layer-tol` | auto | z threshold in Angstrom to separate anion layers. Adaptive by default. |
 | `--face-band` | `0.5` | Half-width in Angstrom of the neutral central band along z. Anion sites within this distance of the slab midplane are assigned face `mid` and are not counted as top or bottom for `--mode same_face` / `both_faces`. |
 
@@ -415,6 +551,7 @@ python tapas.py POSCAR_slab \
 
 ## Notes
 
+- General mode streams the candidate combinations (filters and symmetry dedup are applied on the fly) and writes `summary.csv` row by row; only the symmetry-unique vacancy sets are held in memory. At the end it reports how many vacancy sets were skipped because their NN/NNN pool was smaller than `red_per_vac * nvac` or had no viable stratum.
 - Flags that are refinement-only (`--balanced`, `--dedup-local`, `--pair-samples-per-type`, `--min-red-dist`) are ignored in general mode and the script prints a warning if they are passed outside `--refine`.
 - The `config_info.txt` format is stable across both modes: files produced by general mode are directly consumable by refinement mode, and files produced by refinement mode preserve the fields the downstream pipeline expects.
 - When spglib is unavailable, general mode falls back to a distance/depth fingerprint for deduplication, and refinement mode disables `--dedup-local` (it still runs with `--balanced` and the global fingerprint fallback).

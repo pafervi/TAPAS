@@ -27,7 +27,8 @@ except ImportError:
 from .common import die, warn, stable_hash
 from .geometry import validate_and_center
 from .symmetry import symmetry_permutations, canonical_label
-from .io import write_config, write_config_info, parse_config_info
+from .io import (write_config, write_config_info, parse_config_info,
+                 parse_config_provenance)
 
 
 def run_refine(args):
@@ -39,6 +40,21 @@ def run_refine(args):
         die(f"Not found: {cfg_info_path}")
 
     source_poscar, n_vac, vac_indices, pools = parse_config_info(cfg_info_path, args.anion)
+
+    # Run parameters that define the symmetry group and the number of reduced
+    # cations default to the values recorded by the run that wrote config_info.txt.
+    prov = parse_config_provenance(cfg_info_path)
+    for name, fallback in (("symprec", 1e-3), ("red_per_vac", 2)):
+        recorded = prov.get(name)
+        given = getattr(args, name, None)
+        if given is None:
+            setattr(args, name, recorded if recorded is not None else fallback)
+            print(f"  {name} = {getattr(args, name)} "
+                  f"({'from config_info.txt' if recorded is not None else 'default'})")
+        elif recorded is not None and given != recorded:
+            warn(f"--{name.replace('_', '-')} {given} differs from {recorded} "
+                 "recorded in config_info.txt; canonical labels may not match the "
+                 "general run.")
 
     poscar_path = args.poscar or source_poscar
     if poscar_path is None:
@@ -73,7 +89,11 @@ def run_refine(args):
 
     perms = symmetry_permutations(atoms, args.symprec)
     dedup = "exact_spglib" if perms else "none"
+    n_symops = len(perms) if perms else 0
     print(f"  Deduplication: {dedup}")
+    if perms and prov.get("n_symops") not in (None, n_symops):
+        warn(f"|G| = {n_symops} differs from {prov['n_symops']} recorded in "
+             "config_info.txt; canonical labels will not match the general run.")
 
     # Symmetry diagnostic: |Stab(vac_set)| controls how much global dedup is
     # mathematically possible for this canonical vacancy set.
@@ -124,6 +144,7 @@ def run_refine(args):
         f"# ase={__import__('ase').__version__} "
         f"spglib={spglib.__version__ if HAVE_SPGLIB else 'NO'}",
         f"# dedup={dedup} symprec={args.symprec}",
+        f"# n_symops={n_symops} red_per_vac={args.red_per_vac}",
         f"# refinement_source={os.path.abspath(args.refine)}",
     ]
 

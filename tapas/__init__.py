@@ -19,6 +19,7 @@ from .geometry import (
     suggest_radii,
     coordination_check,
     shells_for_vacancy,
+    host_indices,
 )
 from .symmetry import (
     symmetry_permutations,
@@ -31,6 +32,7 @@ from .io import (
     write_config_vacancy_only,
     write_config_info,
     parse_config_info,
+    parse_config_provenance,
 )
 from .general import run_general
 from .refine import run_refine
@@ -53,6 +55,8 @@ __all__ = [
     "write_config_vacancy_only",
     "write_config_info",
     "parse_config_info",
+    "parse_config_provenance",
+    "host_indices",
     "run_general",
     "run_refine",
 ]

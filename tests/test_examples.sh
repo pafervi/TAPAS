@@ -67,6 +67,10 @@ else
     echo "  FAIL  unique=$got (expected $EXPECTED_01)"
     fail=1
 fi
+if [[ -e "$tmpdir/t3" ]]; then
+    echo "  FAIL  --dry-run created $tmpdir/t3"
+    fail=1
+fi
 
 # ---------------------------------------------------------------------------
 # T4: example 02 (refinement + --balanced + --dedup-local) dry-run count
@@ -75,6 +79,22 @@ echo "[T4] example 02 refinement (dry-run, --balanced --dedup-local)"
 got=$(cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo \
     --refine input_cfg/ --balanced --dedup-local --symprec 0.01 \
     --out "$tmpdir/t4" --dry-run 2>&1 \
+    | awk '/Unique configurations:/ {print $3}')
+
+if [[ "$got" == "$EXPECTED_02" ]]; then
+    echo "  OK  unique=$got (expected $EXPECTED_02)"
+else
+    echo "  FAIL  unique=$got (expected $EXPECTED_02)"
+    fail=1
+fi
+
+# ---------------------------------------------------------------------------
+# T4b: refinement without --symprec reads it from config_info.txt (same count)
+# ---------------------------------------------------------------------------
+echo "[T4b] example 02 refinement, symprec taken from config_info.txt"
+got=$(cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo \
+    --refine input_cfg/ --balanced --dedup-local \
+    --out "$tmpdir/t4b" --dry-run 2>&1 \
     | awk '/Unique configurations:/ {print $3}')
 
 if [[ "$got" == "$EXPECTED_02" ]]; then
@@ -141,7 +161,7 @@ fi
 # ---------------------------------------------------------------------------
 echo ""
 if [[ "$fail" -eq 0 ]]; then
-    echo "[test] All 6 tests passed."
+    echo "[test] All 7 tests passed."
 else
     echo "[test] FAILED. See output above."
     exit 1

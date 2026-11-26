@@ -199,3 +199,33 @@ def parse_config_info(path, anion):
         die(f"Pools missing for vacancies: {missing}")
 
     return source_poscar, n_vac, vac_indices, pools
+
+
+def parse_config_provenance(path):
+    """Read the run parameters recorded in the header of a config_info.txt.
+
+    Returns a dict with whichever of these keys are present: `symprec`,
+    `n_symops`, `r_nn`, `r_nnn`, `red_per_vac`. `red_per_vac` falls back to
+    (number of reduced cations) / (number of vacancies) for files written
+    before it was recorded in the header.
+    """
+    text = open(path).read()
+    out = {}
+    m = re.search(r"#\s*dedup=\S+\s+symprec=([0-9.eE+-]+)", text)
+    if m:
+        out["symprec"] = float(m.group(1))
+    m = re.search(r"#\s*n_symops=(\d+)", text)
+    if m:
+        out["n_symops"] = int(m.group(1))
+    m = re.search(r"#\s*r_nn=([0-9.]+)\s+r_nnn=([0-9.]+)", text)
+    if m:
+        out["r_nn"], out["r_nnn"] = float(m.group(1)), float(m.group(2))
+    m = re.search(r"red_per_vac=(\d+)", text)
+    if m:
+        out["red_per_vac"] = int(m.group(1))
+    else:
+        mv = re.search(r"n_vacancies\s*:\s*(\d+)", text)
+        n_red = len(re.findall(r"^\s+\S+3\+\s+orig_idx=", text, flags=re.M))
+        if mv and n_red and n_red % int(mv.group(1)) == 0:
+            out["red_per_vac"] = n_red // int(mv.group(1))
+    return out
