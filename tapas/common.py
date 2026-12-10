@@ -1,7 +1,6 @@
 """Common helpers and constants shared across the package."""
 
 import hashlib
-import sys
 
 
 # Layer-group keywords accepted by --vac-layers. Anion layers are tagged
@@ -9,10 +8,18 @@ import sys
 VALID_LAYER_KEYS = {"surf", "subsurf", "inner"}
 
 
+class TapasError(Exception):
+    """Unrecoverable input or consistency error.
+
+    Raised by the library instead of exiting, so that notebooks and other
+    callers can catch it; the command line (`tapas.cli.main`) prints it as
+    `[ERROR] ...` and exits with status 1.
+    """
+
+
 def die(msg):
-    """Print an error and abort. Used for unrecoverable input or consistency errors."""
-    print(f"\n[ERROR] {msg}")
-    sys.exit(1)
+    """Abort the current operation with a TapasError carrying `msg`."""
+    raise TapasError(msg)
 
 
 def warn(msg):

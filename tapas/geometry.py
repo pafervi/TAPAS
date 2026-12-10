@@ -1,5 +1,6 @@
-"""Slab geometry: vacuum detection, centering, anion layer tagging,
-radii auto-calibration, coordination checks and NN/NNN shell lookups."""
+"""Slab and nanoparticle geometry: vacuum detection, centering, anion layer
+(slab) or depth (nanoparticle) tagging, radii auto-calibration, coordination
+checks and NN/NNN shell lookups."""
 
 import numpy as np
 from ase.geometry import get_distances
@@ -7,9 +8,53 @@ from ase.geometry import get_distances
 from .common import die, warn
 
 
-def validate_and_center(atoms, host, proxy, anion, strict=True):
-    """Validate the slab contains the expected species and re-center it so
-    the vacuum gap lies at the cell boundary along z.
+def is_finite(atoms):
+    """True for an isolated particle (no periodic direction, see
+    `validate_and_center(..., nanoparticle=True)`), False for a periodic slab."""
+    return not np.asarray(atoms.pbc).any()
+
+
+def _center_particle(atoms, min_gap=6.0):
+    """Centre an isolated particle in its box and make the structure non-periodic.
+
+    For every cell axis the largest empty gap (cyclic, along the perpendicular
+    height of the cell) is located and its centre is moved to the cell edge, so
+    a particle that wraps across the boundary is made contiguous and sits in the
+    middle of the box. The particle must be isolated: every axis needs a gap of
+    at least `min_gap` A. The returned atoms have pbc = False, so every later
+    distance is a plain Euclidean distance (a minimum image would be wrong for
+    a particle larger than half the box).
+
+    Returns (atoms, smallest gap over the three axes in A).
+    """
+    cell = atoms.cell.array
+    vol = abs(np.linalg.det(cell))
+    frac = atoms.cell.scaled_positions(atoms.positions) % 1.0
+    new = frac.copy()
+    gaps_A = []
+    for ax in range(3):
+        j, k = [i for i in range(3) if i != ax]
+        height = vol / np.linalg.norm(np.cross(cell[j], cell[k]))
+        f = np.sort(frac[:, ax])
+        gaps = np.diff(np.append(f, f[0] + 1.0))
+        imax = int(gaps.argmax())
+        gaps_A.append(float(gaps[imax] * height))
+        new[:, ax] = (frac[:, ax] - (f[imax] + gaps[imax] / 2.0)) % 1.0
+    if min(gaps_A) < min_gap:
+        die("The structure is not an isolated particle: largest empty gap along a, b, c = "
+            + ", ".join(f"{g:.2f}" for g in gaps_A)
+            + f" A (< {min_gap:g} A). --nanoparticle needs vacuum around the particle in all "
+              "three directions; use the slab mode (without --nanoparticle) for periodic slabs.")
+    atoms = atoms.copy()
+    atoms.positions = new @ cell
+    atoms.pbc = False
+    return atoms, min(gaps_A)
+
+
+def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=False):
+    """Validate the structure contains the expected species and re-center it so
+    the vacuum gap lies at the cell boundary along z (slab) or around the
+    particle in the three directions (nanoparticle).
 
     Re-centering matters because layer detection and the top/bottom mirror
     rely on the slab being contiguous in z; a slab that wraps across the
@@ -25,13 +70,18 @@ def validate_and_center(atoms, host, proxy, anion, strict=True):
         either absence (used by the refinement path when the input POSCAR
         is pristine and we only need it to anchor the symmetry group and
         atomic positions).
+    nanoparticle : bool
+        The structure is an isolated particle in a box (vacuum in all three
+        directions), not a slab. It is centred in the box and returned with
+        pbc = False (see `_center_particle`).
 
     Returns
     -------
     atoms : ase.Atoms
         Re-centered copy of the input (the original is not modified).
     vacuum : float
-        Detected vacuum thickness in Angstrom.
+        Detected vacuum thickness in Angstrom (smallest gap over the three
+        axes for a nanoparticle).
     """
     syms = set(atoms.get_chemical_symbols())
     if strict:
@@ -39,7 +89,10 @@ def validate_and_center(atoms, host, proxy, anion, strict=True):
             die(f"The POSCAR must contain {host} and {anion}; it contains {sorted(syms)}")
     extra = syms - {host, anion, proxy}
     if extra:
-        warn(f"unexpected species in the slab: {sorted(extra)} (ignored)")
+        warn(f"unexpected species in the structure: {sorted(extra)} (ignored)")
+
+    if nanoparticle:
+        return _center_particle(atoms)
 
     c = atoms.cell[2, 2]
     if (abs(atoms.cell[2, 0]) > 1e-3 or abs(atoms.cell[2, 1]) > 1e-3
@@ -127,6 +180,87 @@ def classify_anion_layers(atoms, anion, layer_tol=None):
     return info, layers
 
 
+def _anion_depth(atoms, host, anion, r_nn):
+    """Host-anion bond matrix and the depth of every anion of an isolated particle.
+
+    An anion is bonded to the host cations closer than `r_nn`. Anions with fewer
+    host neighbours than the bulk value (the largest coordination found) are on
+    the surface, depth 0. Depth d + 1 are the anions that share a host cation
+    with an anion of depth d and are not yet classified, so the depth counts
+    the host-cation hops to the nearest surface anion.
+
+    Returns (anion indices, host indices, bool bond matrix (anions x hosts), depth array).
+    """
+    an, ce = host_indices(atoms, anion), host_indices(atoms, host)
+    _, D = get_distances(atoms.positions[an], atoms.positions[ce], cell=atoms.cell, pbc=atoms.pbc)
+    B = D < r_nn
+    cn = B.sum(1)
+    if (cn == 0).any():
+        die(f"{int((cn == 0).sum())} {anion} atom(s) have no {host} neighbour within r_nn = "
+            f"{r_nn} A; check --r-nn.")
+    bulk = int(cn.max())
+    depth = np.full(len(an), -1)
+    depth[cn < bulk] = 0
+    if not (depth == 0).any():
+        die(f"Every {anion} atom has {bulk} {host} neighbours within r_nn = {r_nn} A: no "
+            "surface anion found, so the structure does not look like a finite particle "
+            "(check --r-nn).")
+    adj = (B.astype(np.int32) @ B.T.astype(np.int32)) > 0           # share a host cation
+    d = 0
+    while True:
+        new = adj[depth == d].any(axis=0) & (depth < 0)
+        if not new.any():
+            break
+        depth[new] = d + 1
+        d += 1
+    depth[depth < 0] = depth.max() + 1                             # disconnected pieces, if any
+    return an, ce, B, depth
+
+
+def classify_anion_depth(atoms, host, anion, r_nn):
+    """Tag the anion sites of an isolated particle by their depth below the surface.
+
+    Same output as `classify_anion_layers`, so the `--vac-layers` groups work the
+    same way, but the tag follows the host-anion coordination instead of the z
+    layers: `surf` (fewer host neighbours than in the bulk), `subsurf` (fully
+    coordinated and bonded to a host cation that also binds a surface anion),
+    `inner_{d}` (d host-cation hops from the surface, d >= 2).
+
+    Returns
+    -------
+    info : dict[int, tuple[int, str]]
+        Maps each anion atom index to (depth, tag).
+    layers : list[list[int]]
+        Anion atom indices of every depth, from the surface inwards.
+    """
+    an, _, _, depth = _anion_depth(atoms, host, anion, r_nn)
+    info, layers = {}, [[] for _ in range(int(depth.max()) + 1)]
+    for a, d in zip(an, depth):
+        d = int(d)
+        info[int(a)] = (d, "surf" if d == 0 else "subsurf" if d == 1 else f"inner_{d}")
+        layers[d].append(int(a))
+    return info, layers
+
+
+def cation_depth_labels(atoms, host, anion, r_nn):
+    """Depth of every host cation of an isolated particle (array in the order of
+    `host_indices`): the smallest depth of the anions it is bonded to, so 0 are the
+    cations that bind a surface anion. Used as the "layer" feature of the
+    cluster-mode descriptor, where a slab uses the z layers."""
+    _, ce, B, depth = _anion_depth(atoms, host, anion, r_nn)
+    out = np.full(len(ce), int(depth.max()) + 1)
+    for j in range(len(ce)):
+        if B[:, j].any():
+            out[j] = depth[B[:, j]].min()
+    return out
+
+
+def layer_tag_allowed(tag, keys):
+    """True if the anion layer tag (surf_*, subsurf_*, inner_*) belongs to one of
+    the --vac-layers groups in `keys`."""
+    return any(tag.startswith(k) for k in keys)
+
+
 def suggest_radii(atoms, host, anion):
     """Suggest r_nn and r_nnn from the real host-anion distance distribution.
 
@@ -190,3 +324,10 @@ def shells_for_vacancy(atoms, o_index, r_nn, r_nnn, host):
     nn = ce_idx[d < r_nn].tolist()
     nnn = ce_idx[(d >= r_nn) & (d < r_nnn)].tolist()
     return nn, nnn
+
+
+def xy_distances(cell, p, q, periodic=True):
+    """Distance matrix (len(p) x len(q)), minimum image in x and y only (slab with
+    the surface normal along z), or plain distances with `periodic=False`
+    (isolated particle)."""
+    return get_distances(p, q, cell=cell, pbc=[True, True, False] if periodic else False)[1]

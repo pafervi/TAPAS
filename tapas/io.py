@@ -11,13 +11,40 @@ directly consumable by `parse_config_info`.
 """
 
 import ast
+import datetime
 import os
 import re
+import sys
 
+import ase
 from ase.io import read, write
 from ase.geometry import get_distances
 
 from .common import die
+from .symmetry import spglib_version
+
+
+# ---------------------------------------------------------------------------
+# Provenance header shared by the three modes
+# ---------------------------------------------------------------------------
+
+def provenance_header(args, dedup, n_symops, before=(), after=()):
+    """Comment lines recorded at the top of summary.csv and of every config_info.txt.
+
+    `before` goes between the software versions and the dedup line, `after`
+    at the end (mode-specific lines: radii, refinement source, ...).
+    `parse_config_provenance` reads `dedup=... symprec=`, `n_symops=` and
+    `red_per_vac=` back from here.
+    """
+    system = ["# system=nanoparticle"] if getattr(args, "nanoparticle", False) else []
+    return ([f"# generated: {datetime.datetime.now().isoformat(timespec='seconds')}",
+             f"# command: {' '.join(sys.argv)}",
+             f"# ase={ase.__version__} spglib={spglib_version()}"]
+            + list(before)
+            + [f"# dedup={dedup} symprec={args.symprec}",
+               f"# n_symops={n_symops} red_per_vac={args.red_per_vac}"]
+            + system
+            + list(after))
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +137,7 @@ def write_config_info(path, atoms, provenance, name, source_poscar, nvac,
         lines.append(f"constraints      : in={constraints[0]} out={constraints[1]} fixed atoms")
     lines.append("")
 
-    lines.append(f"# VACANCIES (indices in the ORIGINAL centered POSCAR, base 0)")
+    lines.append("# VACANCIES (indices in the ORIGINAL centered POSCAR, base 0)")
     for v in vac_combo:
         x, y, z = pos[v]
         if info_layers is not None and v in info_layers:
@@ -153,7 +180,7 @@ def write_config_info(path, atoms, provenance, name, source_poscar, nvac,
         "# 3. If any polaron migrated, reclassify NN/NNN using the distances above.",
     ]
     with open(path, "w") as fh:
-        fh.write("\n".join(lines))
+        fh.write("\n".join(lines) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +232,8 @@ def parse_config_provenance(path):
     """Read the run parameters recorded in the header of a config_info.txt.
 
     Returns a dict with whichever of these keys are present: `symprec`,
-    `n_symops`, `r_nn`, `r_nnn`, `red_per_vac`. `red_per_vac` falls back to
+    `n_symops`, `r_nn`, `r_nnn`, `red_per_vac`, `system` ("nanoparticle" when the
+    run used --nanoparticle; absent for slabs). `red_per_vac` falls back to
     (number of reduced cations) / (number of vacancies) for files written
     before it was recorded in the header.
     """
@@ -220,6 +248,9 @@ def parse_config_provenance(path):
     m = re.search(r"#\s*r_nn=([0-9.]+)\s+r_nnn=([0-9.]+)", text)
     if m:
         out["r_nn"], out["r_nnn"] = float(m.group(1)), float(m.group(2))
+    m = re.search(r"#\s*system=(\w+)", text)
+    if m:
+        out["system"] = m.group(1)
     m = re.search(r"red_per_vac=(\d+)", text)
     if m:
         out["red_per_vac"] = int(m.group(1))

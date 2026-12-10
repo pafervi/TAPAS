@@ -24,7 +24,7 @@ trap cleanup EXIT
 echo "[T1] package import and public API"
 out=$(cd "$REPO_ROOT" && python -c "
 import tapas
-for name in ('run_general','run_refine','canonical_label','symmetry_permutations',
+for name in ('run_general','run_refine','run_cluster','cluster_arrangements','canonical_label','symmetry_permutations',
              'write_config','parse_config_info','validate_and_center',
              'shells_for_vacancy'):
     assert hasattr(tapas, name), f'missing: {name}'
@@ -159,9 +159,76 @@ print('ok')
 fi
 
 # ---------------------------------------------------------------------------
+# T7: cluster mode (needs scikit-learn)
+# ---------------------------------------------------------------------------
+if python -c "import sklearn" 2>/dev/null; then
+    echo "[T7] cluster mode, sampling (--refine --cluster --exhaustive-max 0)"
+    out7="$tmpdir/t7"
+    (cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo --refine input_cfg/ \
+        --cluster 6 --nsamples 400 --holdout 100 --seed 42 --exhaustive-max 0 \
+        --out "$out7" > "$tmpdir/t7.log" 2>&1)
+    res=$(python - "$out7" <<'PY'
+import sys, glob, os
+from ase.io import read
+d = sys.argv[1]
+cfgs = sorted(glob.glob(os.path.join(d, "cfg_*")))
+ok = len(cfgs) == 6
+for c in cfgs:
+    a = read(os.path.join(c, "POSCAR"))
+    s = a.get_chemical_symbols()
+    ok &= s.count("La") == 4 and s.count("O") == 22 and os.path.isfile(os.path.join(c, "config_info.txt"))
+rows = [l.split(",") for l in open(os.path.join(d, "summary.csv")) if not l.startswith("#")][1:]
+ok &= abs(sum(float(r[2]) for r in rows) - 100.0) < 0.1
+ok &= all(os.path.isfile(os.path.join(d, f)) for f in ("representatives.xyz", "samples.npz"))
+print("ok" if ok else "bad")
+PY
+)
+    if [[ "$res" == "ok" ]]; then
+        echo "  OK  6 representatives, La=4 O=22, sample fractions sum to 100, extxyz+npz written"
+    else
+        echo "  FAIL  $res"; tail -5 "$tmpdir/t7.log"
+        fail=1
+    fi
+else
+    echo "[T7] SKIPPED: scikit-learn not installed"
+fi
+
+# ---------------------------------------------------------------------------
+# T8: cluster mode, exhaustive (all admissible sets, exact weights)
+# ---------------------------------------------------------------------------
+if python -c "import sklearn" 2>/dev/null; then
+    echo "[T8] cluster mode, exhaustive (admissible space enumerated, exact sample fractions)"
+    out8="$tmpdir/t8"
+    (cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo --refine input_cfg/ \
+        --cluster 6 --seed 42 --out "$out8" > "$tmpdir/t8.log" 2>&1)
+    res=$(python - "$out8" "$tmpdir/t8.log" <<'PY'
+import sys, os
+import numpy as np
+d, log = sys.argv[1], sys.argv[2]
+rows = [l.split(",") for l in open(os.path.join(d, "summary.csv")) if not l.startswith("#")][1:]
+txt = open(os.path.join(d, "summary.csv")).read()
+ok = "[mode] exhaustive" in open(log).read()
+ok &= sum(int(r[1]) for r in rows) == 360          # 360 admissible sets in the demo (--balanced)
+ok &= abs(sum(float(r[2]) for r in rows) - 100.0) < 0.1
+ok &= "# funnel:" in txt
+ok &= np.load(os.path.join(d, "samples.npz"))["weights"].sum() == 360
+print("ok" if ok else "bad")
+PY
+)
+    if [[ "$res" == "ok" ]]; then
+        echo "  OK  exhaustive: 360 admissible sets, fractions sum to 100, funnel in summary.csv"
+    else
+        echo "  FAIL  $res"; tail -5 "$tmpdir/t8.log"
+        fail=1
+    fi
+else
+    echo "[T8] SKIPPED: scikit-learn not installed"
+fi
+
+# ---------------------------------------------------------------------------
 echo ""
 if [[ "$fail" -eq 0 ]]; then
-    echo "[test] All 7 tests passed."
+    echo "[test] All tests passed."
 else
     echo "[test] FAILED. See output above."
     exit 1

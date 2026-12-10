@@ -7,15 +7,17 @@ The command-line interface lives in `tapas.py` at the repository root. This
 package exposes the programmatic API used by that script and reusable by
 notebooks or external code:
 
-    from tapas import run_general, run_refine
+    from tapas import run_general, run_refine, run_cluster
     from tapas import canonical_label, symmetry_permutations
     from tapas import write_config, parse_config_info
 """
 
-from .common import VALID_LAYER_KEYS, die, warn, stable_hash
+from .common import VALID_LAYER_KEYS, TapasError, die, warn, stable_hash
 from .geometry import (
     validate_and_center,
     classify_anion_layers,
+    classify_anion_depth,
+    cation_depth_labels,
     suggest_radii,
     coordination_check,
     shells_for_vacancy,
@@ -36,14 +38,19 @@ from .io import (
 )
 from .general import run_general
 from .refine import run_refine
+from .clustering import cluster_arrangements
+from .cluster import run_cluster
 
 __all__ = [
     "VALID_LAYER_KEYS",
+    "TapasError",
     "die",
     "warn",
     "stable_hash",
     "validate_and_center",
     "classify_anion_layers",
+    "classify_anion_depth",
+    "cation_depth_labels",
     "suggest_radii",
     "coordination_check",
     "shells_for_vacancy",
@@ -59,6 +66,8 @@ __all__ = [
     "host_indices",
     "run_general",
     "run_refine",
+    "run_cluster",
+    "cluster_arrangements",
 ]
 
 __version__ = "0.1.0"
