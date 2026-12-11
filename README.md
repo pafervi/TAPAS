@@ -24,11 +24,13 @@ The defaults target fluorite-type oxides such as CeO2 (one O vacancy releases tw
 
 | You want | Mode | Command |
 |---|---|---|
-| Every symmetry-inequivalent vacancy set, with a stratified sample of reduced-cation placements for each | **General** (default) | `python tapas.py POSCAR_slab --nvac N ...` |
-| Every reduced-cation placement for one fixed vacancy set | **Refinement** | `python tapas.py POSCAR_slab --refine CFG_DIR` |
-| A few representative placements of a fixed vacancy set when the refinement space is too large to enumerate | **Cluster** | `python tapas.py POSCAR_slab --refine CFG_DIR --cluster K` |
+| Every symmetry-inequivalent vacancy set, with a stratified sample of reduced-cation placements for each | **Enumerate** (general) | `tapas enumerate POSCAR_slab --nvac N ...` |
+| Every reduced-cation placement for one fixed vacancy set | **Refine** | `tapas refine CFG_DIR` |
+| A few representative placements of a fixed vacancy set when the refinement space is too large to enumerate | **Cluster** | `tapas cluster CFG_DIR -k K` |
 
-Typical order: run the general mode, pick a configuration, then refine it, or cluster it when its refinement space is too large. `--cluster` reads its vacancy set and shell pools from the same `CFG_DIR` as `--refine`. Details of each mode are in [How it works](#how-it-works).
+Typical order: run `enumerate`, pick a configuration, then `refine` it, or `cluster` it when its refinement space is too large. `cluster` reads its vacancy set and shell pools from the same `CFG_DIR` as `refine`. `tapas SUBCOMMAND --help` lists the options of one mode (`python tapas.py ...` and `python -m tapas ...` are equivalent to `tapas ...`). Details of each mode are in [How it works](#how-it-works).
+
+> **Syntax of TAPAS 1.0.** `tapas POSCAR ...`, `tapas POSCAR --refine CFG_DIR` and `tapas POSCAR --refine CFG_DIR --cluster K` (mode chosen by flags) still work and give the same results; they print a deprecation notice on stderr and will be removed in TAPAS 2.0.
 
 For an isolated nanoparticle in a box instead of a slab, add `--nanoparticle` to any of the three modes (see [Nanoparticles](#nanoparticles---nanoparticle)).
 
@@ -42,7 +44,7 @@ cd TAPAS
 pip install -r requirements.txt
 ```
 
-Or install it as a package (adds the `tapas` command, equivalent to `python tapas.py` and `python -m tapas`; `[cluster]` brings scikit-learn and matplotlib for `--cluster`):
+Or install it as a package (adds the `tapas` command, equivalent to `python tapas.py` and `python -m tapas`; `[cluster]` brings scikit-learn and matplotlib for `tapas cluster`):
 
 ```bash
 pip install ".[cluster]"
@@ -53,7 +55,7 @@ The repository ships a small CeO2(110) demo slab. From the repository root, the 
 
 ```bash
 cd examples/01_general_enumeration
-python ../../tapas.py POSCAR_CeO2_110_demo \
+python ../../tapas.py enumerate POSCAR_CeO2_110_demo \
     --nvac 2 --mode all --vac-layers surf,subsurf,inner --red-shell both \
     --host-coord 3 4 --r-nn 2.6 --r-nnn 4.8 \
     --min-vac-dist 3.5 --max-bonds-lost 1 --max-red-combos 15 \
@@ -61,11 +63,11 @@ python ../../tapas.py POSCAR_CeO2_110_demo \
 # ... Unique configurations: 190
 
 cd ../02_refinement
-python ../../tapas.py POSCAR_CeO2_110_demo --refine input_cfg/ \
+python ../../tapas.py refine input_cfg/ --poscar POSCAR_CeO2_110_demo \
     --balanced --dedup-local --symprec 0.01 --dry-run
 # ... Unique configurations: 160
 
-python ../../tapas.py POSCAR_CeO2_110_demo --refine input_cfg/ --cluster 6 --dry-run
+python ../../tapas.py cluster input_cfg/ -k 6 --poscar POSCAR_CeO2_110_demo --dry-run
 # ... [mode] exhaustive: all 360 admissible sets enumerated
 ```
 
@@ -77,7 +79,7 @@ Those numbers confirm the installation. Remove `--dry-run` to write the `cfg_NNN
 - `numpy`
 - `ase`
 - `scipy`
-- `scikit-learn` (only for `--cluster`; `matplotlib` is optional there and only used for `clusters.png`)
+- `scikit-learn` (only for `tapas cluster`; `matplotlib` is optional there and only used for `clusters.png`)
 - `spglib` (strongly recommended; without it the general-mode deduplication falls back to a distance/depth fingerprint that may merge non-equivalent configurations, and refinement-mode options that rely on local symmetry are disabled)
 
 ## Usage
@@ -87,7 +89,7 @@ Those numbers confirm the installation. Remove `--dry-run` to write the `cfg_NNN
 **Single vacancy, all layers, exhaustive (small combinatorial space):**
 
 ```bash
-python tapas.py POSCAR_slab \
+python tapas.py enumerate POSCAR_slab \
     --host-cation Ce --proxy-cation La --anion O \
     --nvac 1 \
     --mode all \
@@ -102,7 +104,7 @@ python tapas.py POSCAR_slab \
 **Multiple vacancies with physical filters and sampling:**
 
 ```bash
-python tapas.py POSCAR_slab \
+python tapas.py enumerate POSCAR_slab \
     --host-cation Ce --proxy-cation La --anion O \
     --nvac 3 \
     --mode all \
@@ -121,7 +123,7 @@ python tapas.py POSCAR_slab \
 **Vacancy-only mode (no proxy substitution):**
 
 ```bash
-python tapas.py POSCAR_slab \
+python tapas.py enumerate POSCAR_slab \
     --host-cation Ce --anion O \
     --nvac 2 \
     --mode all \
@@ -136,7 +138,7 @@ python tapas.py POSCAR_slab \
 **Dry run (count only, no folders written):**
 
 ```bash
-python tapas.py POSCAR_slab \
+python tapas.py enumerate POSCAR_slab \
     --nvac 2 \
     --vac-layers surf,subsurf,inner \
     --min-vac-dist 3.5 \
@@ -150,15 +152,15 @@ python tapas.py POSCAR_slab \
 **Notes.**
 
 - General mode streams the candidate combinations (filters and symmetry dedup are applied on the fly) and writes `summary.csv` row by row; only the symmetry-unique vacancy sets are held in memory. At the end it reports how many vacancy sets were skipped because their NN/NNN pool was smaller than `red_per_vac * nvac` or had no viable stratum.
-- Flags that are refinement-only (`--balanced`, `--dedup-local`, `--pair-samples-per-type`, `--min-red-dist`) are ignored in general mode and the script prints a warning if they are passed outside `--refine`.
+- Each subcommand accepts only its own options: `--balanced`, `--dedup-local`, `--pair-samples-per-type` belong to `refine`, `--nsamples` and the other clustering options to `cluster`, and passing them to another subcommand is an error (in the TAPAS 1.0 syntax they were ignored with a warning).
 
 ### Refinement mode
 
 **Exhaustive baseline** (no reductions, only global canonical-label dedup):
 
 ```bash
-python tapas.py POSCAR_slab \
-    --refine 3vac_la/cfg_12345/ \
+python tapas.py refine 3vac_la/cfg_12345/ \
+    --poscar POSCAR_slab \
     --symprec 0.01 \
     --out cfg_12345_refined
 ```
@@ -166,8 +168,8 @@ python tapas.py POSCAR_slab \
 **Physical constraint only:**
 
 ```bash
-python tapas.py POSCAR_slab \
-    --refine 3vac_la/cfg_12345/ \
+python tapas.py refine 3vac_la/cfg_12345/ \
+    --poscar POSCAR_slab \
     --balanced \
     --symprec 0.01 \
     --out cfg_12345_refined
@@ -176,8 +178,8 @@ python tapas.py POSCAR_slab \
 **Local-symmetry approximation combined with the physical constraint:**
 
 ```bash
-python tapas.py POSCAR_slab \
-    --refine 3vac_la/cfg_12345/ \
+python tapas.py refine 3vac_la/cfg_12345/ \
+    --poscar POSCAR_slab \
     --balanced --dedup-local \
     --symprec 0.01 \
     --out cfg_12345_refined
@@ -186,24 +188,24 @@ python tapas.py POSCAR_slab \
 **Aggressive pair-type reduction (small final count, strong approximation):**
 
 ```bash
-python tapas.py POSCAR_slab \
-    --refine 3vac_la/cfg_12345/ \
+python tapas.py refine 3vac_la/cfg_12345/ \
+    --poscar POSCAR_slab \
     --balanced --dedup-local --pair-samples-per-type 1 \
     --symprec 0.01 \
     --out cfg_12345_refined
 ```
 
-**POSCAR optional in refinement:** if the `source_poscar` field recorded in `config_info.txt` is accessible from the current working directory, the positional POSCAR argument can be omitted:
+**POSCAR optional in refinement:** if the `source_poscar` field recorded in `config_info.txt` is accessible from the current working directory, `--poscar` can be omitted:
 
 ```bash
-python tapas.py --refine 3vac_la/cfg_12345/ --balanced --dedup-local
+python tapas.py refine 3vac_la/cfg_12345/ --balanced --dedup-local
 ```
 
 **Dry run (count only):**
 
 ```bash
-python tapas.py POSCAR_slab \
-    --refine 3vac_la/cfg_12345/ \
+python tapas.py refine 3vac_la/cfg_12345/ \
+    --poscar POSCAR_slab \
     --balanced --dedup-local \
     --dry-run
 ```
@@ -213,9 +215,8 @@ python tapas.py POSCAR_slab \
 **Representative arrangements of a fixed vacancy set** (pristine slab, vacancies and shell pools from `config_info.txt`):
 
 ```bash
-python tapas.py POSCAR_slab \
-    --refine 8vac/cfg_00042/ \
-    --cluster 200 --nsamples 100000 --holdout 20000 \
+python tapas.py cluster 8vac/cfg_00042/ \
+    -k 200 --poscar POSCAR_slab --nsamples 100000 --holdout 20000 \
     --out cfg_00042_clustered
 ```
 
@@ -223,7 +224,7 @@ python tapas.py POSCAR_slab \
 
 **Notes.**
 
-- `--cluster` needs scikit-learn. Its sampling is stratified and uniform within each stratum, not over the whole space, so `sample_frac_pct` describes the sample, not the true population of each cluster; see the cluster section for what it does and does not guarantee.
+- `tapas cluster` needs scikit-learn. Its sampling is stratified and uniform within each stratum, not over the whole space, so `sample_frac_pct` describes the sample, not the true population of each cluster; see the cluster section for what it does and does not guarantee.
 
 ## How it works
 
@@ -286,13 +287,13 @@ The number of vacancy sets grows quickly with `--nvac`, and the scan of the comb
 The representatives go through the usual per-set stage (reduced-cation placements with `--max-red-combos`, exact deduplication, POSCAR output). `vac_clusters.csv` lists every representative with its anion classes, the estimated number of vacancy sets it stands for and the percentage of the admissible sets, and the provenance header records `cluster_vac`, `vac_samples` and the estimated total. On a case small enough to enumerate, the estimated total agrees with the exact count (the tests check it); the clustering itself, as any sampling, is a choice of representatives, not a proof of coverage.
 
 ```bash
-python tapas.py POSCAR_NP --nanoparticle --nvac 6 --min-vac-dist 3.5 --max-bonds-lost 1 \
+python tapas.py enumerate POSCAR_NP --nanoparticle --nvac 6 --min-vac-dist 3.5 --max-bonds-lost 1 \
        --symprec 0.05 --cluster-vac 500 --max-red-combos 26
 ```
 
 Note that `--max-red-combos` is split between the NN/NNN strata with an integer division (`K = 2 * nvac` reduced cations have `K + 1` strata at most), so the number of placements per set can be lower than the value requested.
 
-### Refinement mode (`--refine CFG_DIR`)
+### Refinement mode (`tapas refine CFG_DIR`)
 
 The refinement path is designed to be run *after* the general enumeration and its downstream force-field and DFT screening have identified a specific vacancy set of interest. It takes the `config_info.txt` of that configuration as input, extracts the vacancy indices and the per-vacancy NN/NNN pools, and enumerates reduced-cation distributions exhaustively (no sampling).
 
@@ -339,7 +340,7 @@ This is an approximation: two configurations that are locally equivalent at ever
 
 As in general mode, one `cfg_NNNNN/` folder per unique configuration under `--out` (default: `<cfg_dir>_refined/`), each containing a `POSCAR` and a `config_info.txt`. A top-level `summary.csv` lists every refined configuration.
 
-### Cluster mode (`--cluster K`)
+### Cluster mode (`tapas cluster CFG_DIR -k K`)
 
 For a fixed vacancy set the number of arrangements of the `K = red_per_vac x n_vac` reduced cations among the `N` host cations is `C(N, K)` (for example `C(44,16) = 4.2e11`). The reduced cations are indistinguishable, so this counts sets, not ordered assignments. Cluster mode reduces this space to `K_rep` representative arrangements, each with the fraction of the sample it stands for (`sample_frac_pct`, the share of the sampled or enumerated arrangements that the cluster contains).
 
@@ -347,7 +348,7 @@ For a fixed vacancy set the number of arrangements of the `K = red_per_vac x n_v
 <img src="docs/cluster_mode.png" alt="Flow of the cluster mode: exact rules, then exhaustive enumeration or sampling depending on the estimated number of admissible sets, then descriptor, clustering and representatives, with the size of the space after each step on a log scale" width="900">
 </p>
 
-**Input.** `--refine CFG_DIR`: vacancy indices and NN/NNN pools from a TAPAS `config_info.txt`, pristine slab from `source_poscar` (or the positional POSCAR). Same input as the refinement mode; geometry and shells are those of the pristine slab.
+**Input.** `CFG_DIR`: vacancy indices and NN/NNN pools from a TAPAS `config_info.txt`, pristine slab from `source_poscar` (or `--poscar`). Same input as the refinement mode; geometry and shells are those of the pristine slab.
 
 **Funnel and mode.** Before sampling, the code reports how the space shrinks at each step and prints it again, with the final numbers, at the end of the run (also stored as `# funnel:` lines in `summary.csv`):
 
@@ -382,12 +383,12 @@ For a slab or nanoparticle in which some host cations are replaced by a **non-re
 
 - A dopant is **never reduced and never a polaron site**: the NN/NNN pools and the reduced-cation placements contain host cations only. `--max-bonds-lost` / `--min-bonds-lost` also count host-cation bonds only.
 - Dopants count as **cations** when the radii are auto-calibrated, in the `--host-coord` check, and (with `--nanoparticle`) in the anion depth classes, so the coordination of an anion site is the number of host plus dopant cations within `--r-nn`; swapping a host atom for a dopant on the same lattice does not change the classes.
-- In `--cluster` the descriptor gets a sixth block: the number of reduced cations in each bin of the distance to their nearest dopant (same bins as the reduced-vacancy histogram). Without dopants the descriptor is unchanged.
+- In `tapas cluster` the descriptor gets a sixth block: the number of reduced cations in each bin of the distance to their nearest dopant (same bins as the reduced-vacancy histogram). Without dopants the descriptor is unchanged.
 - The dopant atoms are part of the structure whose space group deduplicates the configurations, so the symmetry operations of the doped slab are used (usually far fewer than for the pristine slab). Raise `--symprec` if the doped slab is relaxed.
-- `config_info.txt` lists the distance from every vacancy and every polaron to each dopant atom (`d(Zr1[idx=N])=...A`), and the composition line includes the dopant. The option is recorded in the provenance header (`# dopants=Zr`) and read back by `--refine` and `--cluster`.
+- `config_info.txt` lists the distance from every vacancy and every polaron to each dopant atom (`d(Zr1[idx=N])=...A`), and the composition line includes the dopant. The option is recorded in the provenance header (`# dopants=Zr`) and read back by `refine` and `cluster`.
 
 ```bash
-python tapas.py POSCAR_ZrCeO2 --dopant Zr --nvac 2 --vac-layers surf,subsurf,inner \
+python tapas.py enumerate POSCAR_ZrCeO2 --dopant Zr --nvac 2 --vac-layers surf,subsurf,inner \
     --min-vac-dist 3.5 --min-bonds-lost 2 --symprec 0.01
 ```
 
@@ -407,7 +408,7 @@ The default geometry is a periodic slab with vacuum along z. With `--nanoparticl
 `--vac-layers surf` therefore selects the under-coordinated anions of the whole surface (corners, edges and facets), `surf,subsurf` also the fully coordinated ones just below, and `inner` the rest.
 
 ```bash
-python tapas.py POSCAR_NP --nanoparticle --nvac 2 --vac-layers surf,subsurf \
+python tapas.py enumerate POSCAR_NP --nanoparticle --nvac 2 --vac-layers surf,subsurf \
        --min-vac-dist 3.5 --max-bonds-lost 1 --symprec 0.05 --dry-run
 ```
 
@@ -415,7 +416,7 @@ Practical points:
 
 - A pre-relaxed particle is rarely symmetric to the default `--symprec 1e-3`. The run prints the number of symmetry operations found; if it is 1 (no deduplication), raise `--symprec` (typically `0.01`-`0.1`) until the order of the point group stops changing, and check that the number of unique vacancy sets is the expected one (about the number of sites divided by the order of the group).
 - The auto-calibrated `--r-nn` / `--r-nnn` come from the gaps of the host-anion distance histogram and work for a particle as for a slab. The depth classes depend on `r_nn` (it must contain the first coordination shell only).
-- The option is recorded in the provenance header of every `config_info.txt` (`# system=nanoparticle`). `--refine` and `--cluster` read it back, so it does not have to be repeated there.
+- The option is recorded in the provenance header of every `config_info.txt` (`# system=nanoparticle`). `refine` and `cluster` read it back, so it does not have to be repeated there.
 - The anion coordination of the surface sites is lower than in the bulk by construction, so `--host-coord` (the coordination check of the eligible sites) is normally left unset.
 
 ## Output format
@@ -486,7 +487,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 
 | Argument | Description |
 |---|---|
-| `poscar` | Path to the input POSCAR of the pristine slab. Required in general mode. Optional in `--refine` mode (defaults to the `source_poscar` field recorded in the input `config_info.txt`). |
+| `poscar` | Path to the input POSCAR of the pristine slab. Positional in `enumerate`; in `refine` and `cluster` it is the option `--poscar`, optional (defaults to the `source_poscar` field recorded in the input `config_info.txt`). |
 
 ### Chemistry
 
@@ -495,8 +496,8 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 | `--host-cation` | `Ce` | Symbol of the host cation that becomes reduced. |
 | `--proxy-cation` | `La` | Symbol of the proxy species written in the output POSCARs to represent a reduced cation. |
 | `--anion` | `O` | Symbol of the anion. Vacancies are placed on anion sites. |
-| `--dopant` | none | One or more non-reducible substituent cations present in the structure (e.g. `Zr`). Never reduced; counted as cations in the radii calibration and the coordination check; their distances to vacancies and polarons are written to `config_info.txt`. Read back in `--refine` / `--cluster`, where the distance of each polaron to its nearest dopant is a descriptor block. Slabs and nanoparticles. See [Doped structures](#doped-structures---dopant). |
-| `--red-per-vac` | `2` | Number of reduced cations produced per vacancy. For CeO2 each O vacancy releases 2 electrons, so the default is 2. In `--refine` the default is the value recorded in the input `config_info.txt`. |
+| `--dopant` | none | One or more non-reducible substituent cations present in the structure (e.g. `Zr`). Never reduced; counted as cations in the radii calibration and the coordination check; their distances to vacancies and polarons are written to `config_info.txt`. Read back in `refine` / `cluster`, where the distance of each polaron to its nearest dopant is a descriptor block. Slabs and nanoparticles. See [Doped structures](#doped-structures---dopant). |
+| `--red-per-vac` | `2` | Number of reduced cations produced per vacancy. For CeO2 each O vacancy releases 2 electrons, so the default is 2. In `refine` and `cluster` the default is the value recorded in the input `config_info.txt`. |
 
 ### Vacancy selection (general mode)
 
@@ -531,8 +532,8 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 
 | Argument | Default | Description |
 |---|---|---|
-| `--symprec` | `1e-3` | spglib symmetry tolerance in Angstrom. Raise to `0.01` or `0.05` for pre-relaxed slabs where atomic positions are not exactly on symmetry sites. In `--refine` the default is the value recorded in the input `config_info.txt`, so refinement uses the same symmetry group as the general run. |
-| `--nanoparticle` | off | The POSCAR is an isolated nanoparticle in a box (vacuum in the three directions), not a slab: centred, non-periodic distances, anion depth classes `surf` / `subsurf` / `inner_N` instead of z layers, no top/bottom faces. Read back from `config_info.txt` in `--refine` and `--cluster`. See [Nanoparticles](#nanoparticles---nanoparticle). |
+| `--symprec` | `1e-3` | spglib symmetry tolerance in Angstrom. Raise to `0.01` or `0.05` for pre-relaxed slabs where atomic positions are not exactly on symmetry sites. In `refine` and `cluster` the default is the value recorded in the input `config_info.txt`, so refinement uses the same symmetry group as the general run. |
+| `--nanoparticle` | off | The POSCAR is an isolated nanoparticle in a box (vacuum in the three directions), not a slab: centred, non-periodic distances, anion depth classes `surf` / `subsurf` / `inner_N` instead of z layers, no top/bottom faces. Read back from `config_info.txt` in `refine` and `cluster`. See [Nanoparticles](#nanoparticles---nanoparticle). |
 | `--layer-tol` | auto | z threshold in Angstrom to separate anion layers. Adaptive by default. Ignored with `--nanoparticle`. |
 | `--face-band` | `0.5` | Half-width in Angstrom of the neutral central band along z. Anion sites within this distance of the slab midplane are assigned face `mid` and are not counted as top or bottom for `--mode same_face` / `both_faces`. Ignored with `--nanoparticle`. |
 
@@ -540,7 +541,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 
 | Argument | Default | Description |
 |---|---|---|
-| `--refine` | `None` | Path to a folder containing a `config_info.txt` whose vacancy set is to be refined. Setting this activates the refinement mode and makes the positional POSCAR argument optional (the pristine POSCAR path is read from `source_poscar` in `config_info.txt` by default). |
+| `--refine CFG_DIR` | `None` | TAPAS 1.0 syntax only (deprecated): folder with the `config_info.txt` whose vacancy set is to be refined; selects the refinement mode. Now the positional `CFG_DIR` of `tapas refine`. |
 | `--balanced` | off | Physical constraint (the cluster mode has the same filter, on by default, disabled with `--no-balanced`): each vacancy contributes exactly `--red-per-vac` reduced cations drawn from its own NN+NNN pool. Rejects cross-vacancy migrated distributions. |
 | `--dedup-local` | off | Approximate local-symmetry deduplication under each vacancy's individual stabiliser `Stab(vac_i)` instead of (or on top of) the full-slab stabiliser `Stab(vac_set)`. Recovers reductions when `Stab(vac_set)` is trivial, at the cost of grouping configurations that are locally but not globally equivalent. Requires spglib. |
 | `--pair-samples-per-type` | `None` | Strong approximation: after `--dedup-local` + `--balanced`, keep only N canonical pair representatives per pair-type class (NN-NN, NN-NNN, NNN-NNN) per vacancy. For N=1 the final count is bounded by `~3^n_vac`. |
@@ -550,7 +551,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 
 | Argument | Default | Description |
 |---|---|---|
-| `--cluster` | `None` | Number of representative arrangements. Activates the cluster mode; needs `--refine CFG_DIR`. Also uses `--red-shell`, `--red-per-vac`, `--min-red-dist`, `--seed`, `--symprec`, `--dry-run` and `--out`. |
+| `-k`, `--clusters` | required | Number of representative arrangements of `tapas cluster` (`--cluster K` with `--refine CFG_DIR` in the deprecated TAPAS 1.0 syntax). Also uses `--red-shell`, `--red-per-vac`, `--min-red-dist`, `--seed`, `--symprec`, `--dry-run` and `--out`. |
 | `--nsamples` | `100000` | Arrangements sampled before clustering (sampling mode). |
 | `--exhaustive-max` | `1000000` | Enumerate all admissible arrangements when their estimated number is at most this (`0` = always sample). |
 | `--holdout` | `20000` | Fresh independent arrangements for the coverage test (`0` disables). |
@@ -590,7 +591,8 @@ TAPAS/
 ├── tapas/                         # package (programmatic API)
 │   ├── __init__.py                # public API re-exports
 │   ├── __main__.py                # python -m tapas
-│   ├── cli.py                     # arg parsing + dispatch, TapasError -> exit 1
+│   ├── cli.py                     # subcommands enumerate / refine / cluster (+ the deprecated
+│   │                              # TAPAS 1.0 flag syntax), dispatch, TapasError -> exit 1
 │   ├── common.py                  # TapasError, die, warn, get_dopants, stable_hash, VALID_LAYER_KEYS
 │   ├── geometry.py                # slab / nanoparticle centering, layer (slab)
 │   │                              # or depth (nanoparticle) detection, radii
@@ -623,6 +625,8 @@ TAPAS/
 ├── requirements.txt
 ├── docs/                          # figures used in this README (png + svg)
 ├── LICENSE                        # MIT
+├── legacy/                        # superseded standalone script (cluster_polarons.py),
+│                                  # kept only to reproduce earlier results
 ├── examples/
 │   ├── README.md
 │   ├── make_example_poscar.py     # ASE-based builder of the demo slab

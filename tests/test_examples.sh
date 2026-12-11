@@ -53,7 +53,7 @@ fi
 # T3: example 01 (general) dry-run count
 # ---------------------------------------------------------------------------
 echo "[T3] example 01 general enumeration (dry-run)"
-got=$(cd "$EX01" && python "$SCRIPT" POSCAR_CeO2_110_demo \
+got=$(cd "$EX01" && python "$SCRIPT" enumerate POSCAR_CeO2_110_demo \
     --nvac 2 --mode all --vac-layers surf,subsurf,inner --red-shell both \
     --host-coord 3 4 --r-nn 2.6 --r-nnn 4.8 \
     --min-vac-dist 3.5 --max-bonds-lost 1 \
@@ -76,8 +76,8 @@ fi
 # T4: example 02 (refinement + --balanced + --dedup-local) dry-run count
 # ---------------------------------------------------------------------------
 echo "[T4] example 02 refinement (dry-run, --balanced --dedup-local)"
-got=$(cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo \
-    --refine input_cfg/ --balanced --dedup-local --symprec 0.01 \
+got=$(cd "$EX02" && python "$SCRIPT" refine input_cfg/ --poscar POSCAR_CeO2_110_demo \
+    --balanced --dedup-local --symprec 0.01 \
     --out "$tmpdir/t4" --dry-run 2>&1 \
     | awk '/Unique configurations:/ {print $3}')
 
@@ -92,8 +92,8 @@ fi
 # T4b: refinement without --symprec reads it from config_info.txt (same count)
 # ---------------------------------------------------------------------------
 echo "[T4b] example 02 refinement, symprec taken from config_info.txt"
-got=$(cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo \
-    --refine input_cfg/ --balanced --dedup-local \
+got=$(cd "$EX02" && python "$SCRIPT" refine input_cfg/ --poscar POSCAR_CeO2_110_demo \
+    --balanced --dedup-local \
     --out "$tmpdir/t4b" --dry-run 2>&1 \
     | awk '/Unique configurations:/ {print $3}')
 
@@ -109,7 +109,7 @@ fi
 # ---------------------------------------------------------------------------
 echo "[T5] example 01 real run writes all cfg folders + summary.csv"
 out_dir="$tmpdir/t5"
-(cd "$EX01" && python "$SCRIPT" POSCAR_CeO2_110_demo \
+(cd "$EX01" && python "$SCRIPT" enumerate POSCAR_CeO2_110_demo \
     --nvac 2 --mode all --vac-layers surf,subsurf,inner --red-shell both \
     --host-coord 3 4 --r-nn 2.6 --r-nnn 4.8 \
     --min-vac-dist 3.5 --max-bonds-lost 1 \
@@ -162,10 +162,10 @@ fi
 # T7: cluster mode (needs scikit-learn)
 # ---------------------------------------------------------------------------
 if python -c "import sklearn" 2>/dev/null; then
-    echo "[T7] cluster mode, sampling (--refine --cluster --exhaustive-max 0)"
+    echo "[T7] cluster mode, sampling (tapas cluster --exhaustive-max 0)"
     out7="$tmpdir/t7"
-    (cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo --refine input_cfg/ \
-        --cluster 6 --nsamples 400 --holdout 100 --seed 42 --exhaustive-max 0 \
+    (cd "$EX02" && python "$SCRIPT" cluster input_cfg/ --poscar POSCAR_CeO2_110_demo \
+        -k 6 --nsamples 400 --holdout 100 --seed 42 --exhaustive-max 0 \
         --out "$out7" > "$tmpdir/t7.log" 2>&1)
     res=$(python - "$out7" <<'PY'
 import sys, glob, os
@@ -199,8 +199,8 @@ fi
 if python -c "import sklearn" 2>/dev/null; then
     echo "[T8] cluster mode, exhaustive (admissible space enumerated, exact sample fractions)"
     out8="$tmpdir/t8"
-    (cd "$EX02" && python "$SCRIPT" POSCAR_CeO2_110_demo --refine input_cfg/ \
-        --cluster 6 --seed 42 --out "$out8" > "$tmpdir/t8.log" 2>&1)
+    (cd "$EX02" && python "$SCRIPT" cluster input_cfg/ --poscar POSCAR_CeO2_110_demo \
+        -k 6 --seed 42 --out "$out8" > "$tmpdir/t8.log" 2>&1)
     res=$(python - "$out8" "$tmpdir/t8.log" <<'PY'
 import sys, os
 import numpy as np

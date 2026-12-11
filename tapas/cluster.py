@@ -1,7 +1,7 @@
-"""Cluster mode front-end (`--cluster K --refine CFG_DIR`).
+"""Cluster mode front-end (`tapas cluster CFG_DIR -k K`).
 
 Reads the vacancy set, pristine slab and NN/NNN pools of a TAPAS
-config_info.txt (the same input as the refinement mode), runs
+config_info.txt (the same input as `tapas refine`), runs
 `clustering.cluster_arrangements` on them and writes one cfg_NNNNN folder per
 representative plus summary.csv, representatives.xyz, samples.npz and
 clusters.png. The algorithm itself lives in `sampling`, `descriptor` and
@@ -111,11 +111,11 @@ def _write_outputs(args, res, fixed, ce, perms, out_dir, provenance):
 def run_cluster(args):
     """Entry point of the cluster mode."""
     if args.cluster < 2:
-        die("--cluster must be >= 2")
+        die("-k/--clusters must be >= 2")
     if not args.refine:
-        die("--cluster needs --refine CFG_DIR (a folder with a TAPAS config_info.txt)")
+        die("cluster mode needs CFG_DIR (a folder with a TAPAS config_info.txt)")
     if importlib.util.find_spec("sklearn") is None:
-        die("--cluster needs scikit-learn (pip install scikit-learn)")
+        die("tapas cluster needs scikit-learn (pip install scikit-learn)")
     if args.red_shell not in ("both", "nn", "nnn", "nnn_pref", "nnn_strict"):
         die(f"Unknown --red-shell {args.red_shell}")
     if args.balanced:

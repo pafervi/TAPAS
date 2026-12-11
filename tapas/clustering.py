@@ -201,7 +201,7 @@ def cluster_arrangements(cat_pos, cell, vac_pos, NN, NNN, red_per_vac, *,
         log(f"[mode] sampling ({why})")
     if len(S) < 3:
         die(f"Only {len(S)} admissible arrangement(s): nothing to cluster. Relax --red-shell / "
-            "--min-red-dist or use --refine without --cluster to enumerate them")
+            "--min-red-dist or use `tapas refine` to enumerate them")
     if not exhaustive:
         log(f"[sample] {len(S)} sets used out of C({N},{K}) = {total_space:.3e} "
             f"({len(S) / total_space:.1e} of the space), strata n first-shell reduced = {space.ks[0]}..{space.ks[-1]}")
@@ -248,7 +248,7 @@ def cluster_arrangements(cat_pos, cell, vac_pos, NN, NNN, red_per_vac, *,
                 f"90th percentile {cov['new_p90']:.2f}, max {cov['new_max']:.2f}")
         else:
             log("[coverage] no new independent sets were found (the admissible space is exhausted "
-                "by the sample); the exhaustive --refine mode is feasible")
+                "by the sample); the exhaustive `tapas refine` is feasible")
 
     fun = _funnel(N, K, total_space, pool_space, exhaustive, n_adm, n_sym, use_sym, S, wt, k,
                   est_adm, se_adm, est_exact)

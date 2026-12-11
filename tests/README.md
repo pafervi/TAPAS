@@ -35,6 +35,7 @@ All counts are deterministic.
 | Area | Checks |
 |---|---|
 | package | version of `pyproject.toml` equals `tapas.__version__`; `die` raises `TapasError`; the CLI reports it with status 1 |
+| command line | the subcommands `enumerate`, `refine`, `cluster` give exactly the same arguments as the deprecated TAPAS 1.0 syntax (mode chosen by flags), which still runs and prints a deprecation notice on stderr; flags of another mode are rejected; golden counts of every mode use the subcommands |
 | symmetry | vectorised `symmetry_permutations` equal to the per-atom reference; `canonical_label` equal to the loop version and invariant under every symmetry operation; `canonical_sets`, stabiliser of the vacancy set |
 | sampling | Hall filter equal to the per-set bipartite matching (4 to 8 vacancies, both outcomes present); `--red-shell` strata rules; quota `waterfill`; bitmask set keys equal to tuple sets |
 | cluster | descriptor invariant under the order of the cations; exhaustive mode enumerates exactly the admissible sets; `--no-r2-diagnostic` does not change the result |

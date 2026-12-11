@@ -15,7 +15,7 @@ import time
 import numpy as np
 from ase.geometry import get_distances
 
-from .common import die, warn, stable_hash, get_dopants
+from .common import die, warn, stable_hash, get_dopants, Progress
 from .fixed_set import load_fixed_vacancy_set
 from .symmetry import symmetry_permutations, canonical_label
 from .io import write_config, write_config_info, provenance_header
@@ -200,7 +200,7 @@ def run_refine(args):
 
     if total_raw > 2_000_000 and not (args.balanced or args.dedup_local):
         warn(f"{total_raw:,} raw combinations: the exhaustive enumeration may be impractical. "
-             "Consider --balanced / --dedup-local, or --cluster K to pick K representative "
+             "Consider --balanced / --dedup-local, or `tapas cluster -k K` to pick K representative "
              "arrangements with sample fractions.")
     if len(pool) < n_red:
         die(f"Pool size ({len(pool)}) < required reduced cations ({n_red})")
@@ -291,6 +291,7 @@ def run_refine(args):
     cid = 0
     n_filtered_dist = 0
     t0 = time.time()
+    progress = Progress()
     report_every = max(1, total_raw // 400) if total_known else 5000
     n_iter = 0
 
@@ -301,13 +302,12 @@ def run_refine(args):
             rate = (i_raw + 1) / elapsed if elapsed > 0 else 0
             if total_known:
                 eta = (total_raw - i_raw - 1) / rate if rate > 0 else 0
-                print(f"\r  {i_raw+1:,}/{total_raw:,} "
-                      f"({100*(i_raw+1)/total_raw:.1f}%)  unique={cid}  "
-                      f"{rate:.0f}/s  ETA {eta:.0f}s   ",
-                      end="", flush=True)
+                progress(f"  {i_raw+1:,}/{total_raw:,} "
+                         f"({100*(i_raw+1)/total_raw:.1f}%)  unique={cid}  "
+                         f"{rate:.0f}/s  ETA {eta:.0f}s   ",
+                         force=i_raw == total_raw - 1)
             else:
-                print(f"\r  {i_raw+1:,} candidates  unique={cid}  {rate:.0f}/s   ",
-                      end="", flush=True)
+                progress(f"  {i_raw+1:,} candidates  unique={cid}  {rate:.0f}/s   ")
 
         if not passes_dist_filter(red):
             n_filtered_dist += 1
@@ -357,7 +357,8 @@ def run_refine(args):
     if not total_known:
         total_raw = n_iter
     removed = total_raw - cid - n_filtered_dist
-    print(f"\n\nUnique configurations: {cid}"
+    progress.end()
+    print(f"\nUnique configurations: {cid}"
           + ("  [dry-run, no folders written]" if args.dry_run
              else f"\n-> {out_dir}/"))
     print(f"From {total_raw:,} raw combinations: "

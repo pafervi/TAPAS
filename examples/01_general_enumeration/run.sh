@@ -3,7 +3,7 @@
 # Produces out_01/ with ~190 unique configurations.
 set -euo pipefail
 
-python ../../tapas.py POSCAR_CeO2_110_demo \
+python ../../tapas.py enumerate POSCAR_CeO2_110_demo \
     --nvac 2 \
     --mode all \
     --vac-layers surf,subsurf,inner \

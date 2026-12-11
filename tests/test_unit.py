@@ -68,13 +68,52 @@ def test_version_matches_pyproject():
     assert re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1) == tapas.__version__
 
 
+class _Stream(io.StringIO):
+    def __init__(self, tty):
+        super().__init__()
+        self._tty = tty
+
+    def isatty(self):
+        return self._tty
+
+
+def test_progress_is_log_safe_when_not_a_terminal():
+    """Redirected output (SLURM logs): no carriage returns, one line per update, throttled."""
+    from tapas.common import Progress
+    out = _Stream(False)
+    pr = Progress(interval=3600, stream=out)
+    pr("  step 1  ")
+    pr("  step 2  ")                      # throttled away
+    pr("  step 3  ", force=True)          # forced lines are always written
+    pr.clear()
+    pr.end()
+    assert out.getvalue() == "step 1\nstep 3\n"
+
+
+def test_progress_rewrites_one_line_on_a_terminal():
+    from tapas.common import Progress
+    out = _Stream(True)
+    pr = Progress(stream=out)
+    pr("  a ")
+    pr("  b ")
+    pr.end()
+    assert out.getvalue() == "\r  a \r  b \n"
+    pr.end()                              # nothing left to finish
+    assert out.getvalue() == "\r  a \r  b \n"
+
+
+def test_cli_output_has_no_carriage_returns_when_piped():
+    status, out = run_cli(G + ["--nvac", "2", *ALL], EX01)
+    assert status == 0 and "\r" not in out
+
+
 def test_die_raises_tapas_error_not_system_exit():
     with pytest.raises(TapasError):
         die("boom")
 
 
 def test_cli_reports_errors_with_status_1(tmp_path):
-    status, out = run_cli(["--refine", str(tmp_path / "missing")], tmp_path)
+    status, out = run_cli(["refine", str(tmp_path / "missing")], tmp_path)
     assert status == 1 and "[ERROR] Not found" in out
 
 
@@ -281,7 +320,7 @@ def test_r2_diagnostic_flag_does_not_change_the_result():
 # command line: golden counts of every mode (pre-refactoring behaviour)
 # ---------------------------------------------------------------------------
 
-G = ["POSCAR_CeO2_110_demo", "--host-coord", "3", "4", "--r-nn", "2.6", "--r-nnn", "4.8",
+G = ["enumerate", "POSCAR_CeO2_110_demo", "--host-coord", "3", "4", "--r-nn", "2.6", "--r-nnn", "4.8",
      "--max-red-combos", "15", "--seed", "42", "--symprec", "0.01", "--dry-run"]
 ALL = ["--vac-layers", "surf,subsurf,inner"]
 
@@ -307,7 +346,7 @@ def test_general_mode_counts(name, flags, expected):
     assert status == 0 and n_unique(out) == expected
 
 
-R = ["POSCAR_CeO2_110_demo", "--refine", "input_cfg/", "--symprec", "0.01", "--dry-run"]
+R = ["refine", "input_cfg/", "--poscar", "POSCAR_CeO2_110_demo", "--symprec", "0.01", "--dry-run"]
 REFINE = [
     ("balanced_local", ["--balanced", "--dedup-local"], 160),
     ("balanced", ["--balanced"], 360),
@@ -324,7 +363,7 @@ def test_refine_mode_counts(name, flags, expected):
 
 
 def test_cluster_mode_exhaustive_and_sampling(tmp_path):
-    base = ["POSCAR_CeO2_110_demo", "--refine", "input_cfg/", "--symprec", "0.01", "--cluster", "6"]
+    base = ["cluster", "input_cfg/", "-k", "6", "--poscar", "POSCAR_CeO2_110_demo", "--symprec", "0.01"]
     status, out = run_cli(base + ["--seed", "42", "--out", str(tmp_path / "exh")], EX02)
     assert status == 0 and "[mode] exhaustive: all 360 admissible sets" in out
     w = np.load(tmp_path / "exh" / "samples.npz")["weights"]
@@ -415,7 +454,7 @@ def test_classify_anion_depth_tags_by_coordination():
 
 
 def test_nanoparticle_general_mode_counts_and_symmetry(np_poscar):
-    flags = ["POSCAR_NP", "--nanoparticle", "--nvac", "1", "--dry-run"]
+    flags = ["enumerate", "POSCAR_NP", "--nanoparticle", "--nvac", "1", "--dry-run"]
     status, out = run_cli(flags, np_poscar)
     assert status == 0 and "Nanoparticle: Ce13O32" in out
     n_sym = int(re.search(r"Symmetry operations: (\d+)", out).group(1))
@@ -461,21 +500,21 @@ def test_nanoparticle_point_group_is_independent_of_box_orientation_and_spglib(m
 def test_nanoparticle_without_spglib_still_deduplicates_exactly(np_poscar, monkeypatch):
     import tapas.symmetry as sym
     monkeypatch.setattr(sym, "HAVE_SPGLIB", False)
-    status, out = run_cli(["POSCAR_NP", "--nanoparticle", "--nvac", "1", "--dry-run"], np_poscar)
+    status, out = run_cli(["enumerate", "POSCAR_NP", "--nanoparticle", "--nvac", "1", "--dry-run"], np_poscar)
     assert status == 0 and "exact_point_group" in out and n_unique(out) >= 1
 
 
 def test_nanoparticle_refine_and_cluster_read_the_option_back(np_poscar, tmp_path):
-    status, out = run_cli(["POSCAR_NP", "--nanoparticle", "--nvac", "2", "--vac-layers", "surf",
+    status, out = run_cli(["enumerate", "POSCAR_NP", "--nanoparticle", "--nvac", "2", "--vac-layers", "surf",
                            "--max-red-combos", "3", "--out", str(tmp_path / "gen")], np_poscar)
     assert status == 0
     cfg = sorted((tmp_path / "gen").glob("cfg_*"))[0]
     info = (cfg / "config_info.txt").read_text()
     assert "# system=nanoparticle" in info and "mode             : nanoparticle" in info
-    status, out = run_cli(["--refine", str(cfg), "--balanced", "--dry-run"], np_poscar)
+    status, out = run_cli(["refine", str(cfg), "--balanced", "--dry-run"], np_poscar)
     assert status == 0 and "system = nanoparticle (from config_info.txt)" in out
     assert "Nanoparticle: Ce13O32" in out and n_unique(out) >= 1
-    status, out = run_cli(["--cluster", "3", "--refine", str(cfg), "--out", str(tmp_path / "cl")],
+    status, out = run_cli(["cluster", str(cfg), "-k", "3", "--out", str(tmp_path / "cl")],
                           np_poscar)
     assert status == 0 and "depth classes" in out
     assert len(list((tmp_path / "cl").glob("cfg_*"))) == 3
@@ -488,7 +527,7 @@ def test_cluster_vac_estimates_the_number_of_vacancy_sets(np_poscar, tmp_path):
     """--cluster-vac: the importance-sampling estimate of the admissible symmetry-unique
     vacancy sets agrees with the exact enumeration, and exactly M representatives
     (admissible, distinct, with sizes adding up to the estimate) are written."""
-    base = ["POSCAR_NP", "--nanoparticle", "--nvac", "3", "--min-vac-dist", "3.5",
+    base = ["enumerate", "POSCAR_NP", "--nanoparticle", "--nvac", "3", "--min-vac-dist", "3.5",
             "--max-bonds-lost", "1", "--symprec", "0.05", "--max-red-combos", "4"]
     status, out = run_cli(base + ["--dry-run"], np_poscar)
     assert status == 0
@@ -516,14 +555,14 @@ def test_min_bonds_lost_is_a_subset_of_the_max_bonds_lost_sets():
 
     assert sets(["--min-bonds-lost", "1"]) == sets([])
     assert 0 < sets(["--min-bonds-lost", "2"]) < sets([])
-    with pytest.raises(TapasError, match="cannot be larger"):
-        run_cli(base + ["--min-bonds-lost", "3", "--max-bonds-lost", "2"], EX01)
+    status, out = run_cli(base + ["--min-bonds-lost", "3", "--max-bonds-lost", "2"], EX01)
+    assert status == 1 and "cannot be larger" in out
 
 
 def test_cluster_vac_honours_min_bonds_lost(np_poscar, tmp_path):
     """The sampler of --cluster-vac enforces --min-bonds-lost by rejection, and its
     estimate of the admissible sets still agrees with the exact enumeration."""
-    base = ["POSCAR_NP", "--nanoparticle", "--nvac", "3", "--min-vac-dist", "3.5",
+    base = ["enumerate", "POSCAR_NP", "--nanoparticle", "--nvac", "3", "--min-vac-dist", "3.5",
             "--min-bonds-lost", "2", "--symprec", "0.05", "--max-red-combos", "4"]
     status, out = run_cli(base + ["--dry-run"], np_poscar)
     assert status == 0
@@ -550,7 +589,7 @@ def zr_poscar(tmp_path_factory):
     return d
 
 
-ZR = ["POSCAR_zr", "--host-coord", "3", "4", "--r-nn", "2.6", "--r-nnn", "4.8", "--seed", "42",
+ZR = ["enumerate", "POSCAR_zr", "--host-coord", "3", "4", "--r-nn", "2.6", "--r-nnn", "4.8", "--seed", "42",
       "--symprec", "0.01", "--max-red-combos", "15", "--dopant", "Zr", "--nvac", "2", *ALL,
       "--min-vac-dist", "3.5", "--max-bonds-lost", "1"]
 
@@ -582,11 +621,11 @@ def test_dopant_is_never_reduced_and_is_recorded_for_refine_and_cluster(zr_posca
         assert poscar.get_chemical_symbols().count("La") == 2
     cfg = cfgs[len(cfgs) // 2]
     # --refine and --cluster take the dopant from config_info.txt, no flag needed
-    status, out = run_cli(["--refine", str(cfg), "--balanced", "--out", str(tmp_path / "ref")],
+    status, out = run_cli(["refine", str(cfg), "--balanced", "--out", str(tmp_path / "ref")],
                           zr_poscar)
     assert status == 0 and "dopants = Zr (from config_info.txt)" in out
     assert "Zr=2" in (tmp_path / "ref" / "cfg_00000" / "config_info.txt").read_text()
-    status, out = run_cli(["--refine", str(cfg), "--cluster", "3", "--out", str(tmp_path / "cl")],
+    status, out = run_cli(["cluster", str(cfg), "-k", "3", "--out", str(tmp_path / "cl")],
                           zr_poscar)
     assert status == 0 and "dopants = Zr (from config_info.txt)" in out
     assert "# dopants=Zr" in (tmp_path / "cl" / "cfg_00000" / "config_info.txt").read_text()
@@ -618,7 +657,7 @@ def test_dopant_does_not_change_the_nanoparticle_depth_classes(np_poscar, zr_np_
 
 
 def test_dopant_nanoparticle_general_refine_and_cluster(zr_np_poscar, tmp_path):
-    base = ["POSCAR_NP_Zr", "--nanoparticle", "--dopant", "Zr", "--nvac", "1", "--symprec", "0.05",
+    base = ["enumerate", "POSCAR_NP_Zr", "--nanoparticle", "--dopant", "Zr", "--nvac", "1", "--symprec", "0.05",
             "--max-red-combos", "4"]
     status, out = run_cli(base + ["--out", str(tmp_path / "gen")], zr_np_poscar)
     assert status == 0 and "Nanoparticle: Ce12Zr1O32" in out and n_unique(out) >= 1
@@ -626,9 +665,9 @@ def test_dopant_nanoparticle_general_refine_and_cluster(zr_np_poscar, tmp_path):
     info = (cfgs[0] / "config_info.txt").read_text()
     assert "# system=nanoparticle" in info and "# dopants=Zr" in info
     assert read(cfgs[0] / "POSCAR").get_chemical_symbols().count("Zr") == 1
-    status, out = run_cli(["--refine", str(cfgs[0]), "--balanced", "--dry-run"], zr_np_poscar)
+    status, out = run_cli(["refine", str(cfgs[0]), "--balanced", "--dry-run"], zr_np_poscar)
     assert status == 0 and "dopants = Zr (from config_info.txt)" in out
-    status, out = run_cli(["--cluster", "3", "--refine", str(cfgs[0]), "--out", str(tmp_path / "cl")],
+    status, out = run_cli(["cluster", str(cfgs[0]), "-k", "3", "--out", str(tmp_path / "cl")],
                           zr_np_poscar)
     assert status == 0 and "descriptor block" in out
     assert len(list((tmp_path / "cl").glob("cfg_*"))) == 3
@@ -658,6 +697,67 @@ def test_dopant_cannot_be_the_host():
 
 
 def test_cluster_vac_rejects_a_single_cluster(np_poscar):
-    with pytest.raises(TapasError, match="--cluster-vac must be >= 2"):
-        run_cli(["POSCAR_NP", "--nanoparticle", "--nvac", "2", "--cluster-vac", "1",
-                 "--dry-run"], np_poscar)
+    status, out = run_cli(["enumerate", "POSCAR_NP", "--nanoparticle", "--nvac", "2",
+                           "--cluster-vac", "1", "--dry-run"], np_poscar)
+    assert status == 1 and "--cluster-vac must be >= 2" in out
+
+
+# ---------------------------------------------------------------------------
+# subcommands and the deprecated syntax of TAPAS 1.0 (mode chosen by flags)
+# ---------------------------------------------------------------------------
+
+LEGACY_AND_NEW = [
+    (["P", "--nvac", "2", "--cluster-vac", "5", "--seed", "7", "--dopant", "Zr", "--force"],
+     ["enumerate", "P", "--nvac", "2", "--cluster-vac", "5", "--seed", "7", "--dopant", "Zr",
+      "--force"]),
+    (["P", "--refine", "cfg/", "--balanced", "--dedup-local", "--symprec", "0.01", "--out", "o"],
+     ["refine", "cfg/", "--poscar", "P", "--balanced", "--dedup-local", "--symprec", "0.01",
+      "--out", "o"]),
+    (["--refine", "cfg/", "--dry-run"], ["refine", "cfg/", "--dry-run"]),
+    (["P", "--refine", "cfg/", "--cluster", "6", "--nsamples", "500", "--no-balanced",
+      "--red-shell", "nn"],
+     ["cluster", "cfg/", "-k", "6", "--poscar", "P", "--nsamples", "500", "--no-balanced",
+      "--red-shell", "nn"]),
+    (["--cluster", "3", "--refine", "cfg/", "--nanoparticle"],
+     ["cluster", "cfg/", "--clusters", "3", "--nanoparticle"]),
+]
+
+
+@pytest.mark.parametrize("old,new", LEGACY_AND_NEW, ids=["enumerate", "refine", "refine_no_poscar",
+                                                          "cluster", "cluster_nanoparticle"])
+def test_subcommands_give_the_same_arguments_as_the_deprecated_syntax(old, new, capsys):
+    assert vars(cli.parse_args(old)) == vars(cli.parse_args(new))
+
+
+def test_deprecated_syntax_still_runs_and_says_how_to_migrate(capfd):
+    old_general = ["POSCAR_CeO2_110_demo", *G[2:], "--nvac", "2", *ALL, "--mode", "both_faces"]
+    status, out = run_cli(old_general, EX01)                      # `tapas POSCAR ...`
+    assert status == 0 and n_unique(out) == 226
+    assert "tapas enumerate POSCAR_CeO2_110_demo" in capfd.readouterr().err
+    status, out = run_cli(["POSCAR_CeO2_110_demo", "--refine", "input_cfg/", "--symprec", "0.01",
+                           "--dry-run", "--balanced", "--dedup-local"], EX02)
+    assert status == 0 and n_unique(out) == 160
+    err = capfd.readouterr().err
+    assert "[DEPRECATED]" in err and "tapas refine input_cfg/ --poscar POSCAR_CeO2_110_demo" in err
+
+
+def test_subcommands_do_not_print_the_deprecation_notice(capfd):
+    status, _ = run_cli(G + ["--nvac", "1", *ALL], EX01)
+    assert status == 0 and "[DEPRECATED]" not in capfd.readouterr().err
+
+
+def test_subcommands_reject_flags_of_other_modes(capsys):
+    for argv in (["enumerate", "P", "--balanced"], ["refine", "cfg/", "--nvac", "2"],
+                 ["cluster", "cfg/", "-k", "3", "--dedup-local"], ["cluster", "cfg/"]):
+        with pytest.raises(SystemExit) as e:
+            cli.parse_args(argv)
+        assert e.value.code == 2
+
+
+def test_help_and_version_exit_cleanly(capsys):
+    from tapas import __version__
+    for argv, text in ((["--help"], "enumerate,refine,cluster"), (["refine", "--help"], "CFG_DIR"),
+                       (["--version"], __version__)):
+        with pytest.raises(SystemExit) as e:
+            cli.parse_args(argv)
+        assert e.value.code == 0 and text in capsys.readouterr().out

@@ -27,8 +27,8 @@ bash run.sh
 or equivalently:
 
 ```bash
-python ../../tapas.py POSCAR_CeO2_110_demo \
-    --refine input_cfg/ \
+python ../../tapas.py refine input_cfg/ \
+    --poscar POSCAR_CeO2_110_demo \
     --balanced --dedup-local \
     --symprec 0.01 \
     --out out_02

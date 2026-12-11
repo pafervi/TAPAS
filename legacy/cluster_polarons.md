@@ -1,3 +1,5 @@
+> **Legacy.** This standalone script is superseded by the cluster mode of TAPAS (`tapas POSCAR --refine CFG_DIR --cluster K`, see the main README), which adds symmetry handling, exact enumeration when the space is small and nanoparticle/dopant support. It is kept here only to reproduce earlier results.
+
 # cluster_polarons.py: selection of representative Ce3+ arrangements
 
 ## Purpose

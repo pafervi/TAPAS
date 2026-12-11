@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tapas"
-version = "0.1.0"          # keep equal to tapas.__version__ (checked by the tests)
+version = "1.1.0"          # keep equal to tapas.__version__ (checked by the tests)
 description = "Topology-Aware Polaron Arrangement Sampler: symmetry-aware enumeration, refinement and clustering of vacancy / polaron configurations in oxide slabs"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-cluster = ["scikit-learn>=1.0", "matplotlib>=3.3"]   # --cluster (matplotlib only for clusters.png)
+cluster = ["scikit-learn>=1.0", "matplotlib>=3.3"]   # tapas cluster (matplotlib only for clusters.png)
 test = ["pytest"]
 
 [project.scripts]

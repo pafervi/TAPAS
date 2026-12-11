@@ -76,7 +76,7 @@ def load_fixed_vacancy_set(args):
         warn(f"--dopant {' '.join(get_dopants(args))} differs from the dopants recorded in "
              f"config_info.txt ({', '.join(recorded_dopants) or 'none'}).")
     if args.r_nn is not None or args.r_nnn is not None:
-        warn("--r-nn/--r-nnn are ignored with --refine: the NN/NNN pools come from config_info.txt")
+        warn("--r-nn/--r-nnn are ignored in refine and cluster: the NN/NNN pools come from config_info.txt")
 
     poscar_path = args.poscar or source_poscar
     if poscar_path is None:
