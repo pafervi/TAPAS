@@ -6,7 +6,7 @@ Three operating modes:
 
 (A) GENERAL ENUMERATION (default). Enumerate every symmetry-inequivalent vacancy
     set compatible with the user-selected anion layers and physical filters
-    (--nvac, --mode, --vac-layers, --min-vac-dist, --max-bonds-lost), and for
+    (--nvac, --mode, --vac-layers, --min-vac-dist, --min/--max-bonds-lost), and for
     each unique vacancy set stratify-sample reduced-cation (polaron) distributions
     across the NN+NNN pool, optionally restricted to a specific shell choice
     (--red-shell). Vacancy sets are deduplicated exactly under the pristine slab
@@ -42,6 +42,14 @@ Three operating modes:
     instead of sampled. The size of the space after each reduction step is printed (funnel).
     The vacancy set, pristine slab and NN/NNN pools are read from the config_info.txt of
     --refine CFG_DIR.
+
+DOPED SLABS (--dopant SYM [SYM ...], any mode, slabs only). The slab contains a
+non-reducible substituent cation (e.g. Zr in Zr-doped CeO2). It is never a polaron
+site, but it counts as a cation when the radii are calibrated and the coordination
+is checked, and it is part of the structure whose symmetry operations deduplicate the
+configurations. config_info.txt lists the distances from every vacancy and polaron
+to each dopant; the option is recorded in the provenance header and read back by
+--refine and --cluster.
 
 NANOPARTICLES (--nanoparticle, any mode). The input is an isolated particle in a box
 (vacuum in the three directions) instead of a slab. It is centred and handled without
@@ -83,6 +91,13 @@ def parse_args(argv=None):
     species.add_argument("--host-cation", default="Ce")
     species.add_argument("--proxy-cation", default="La")
     species.add_argument("--anion", default="O")
+    species.add_argument("--dopant", nargs="+", default=None, metavar="SYM",
+                   help="non-reducible substituent cation(s) present in the slab (e.g. Zr in "
+                        "Zr-doped CeO2). They are never reduced nor polaron candidates; they count "
+                        "as cations in the radii calibration and the --host-coord check, break the "
+                        "slab symmetry (the symmetry group is that of the doped slab), and their "
+                        "distances to every vacancy and polaron are written to config_info.txt. "
+                        "Slabs only. In --refine / --cluster read back from config_info.txt")
 
     general = p.add_argument_group("General mode")
     general.add_argument("--nvac", type=int, default=1,
@@ -107,6 +122,10 @@ def parse_args(argv=None):
                    help="[general] minimum vacancy-vacancy distance (A); 0 disables")
     general.add_argument("--max-bonds-lost", type=int, default=None,
                    help="[general] cap on vacancies sharing a NN host cation")
+    general.add_argument("--min-bonds-lost", type=int, default=None,
+                   help="[general] require that at least one NN host cation loses >= N bonds "
+                        "(is shared by >= N vacancies); e.g. 2 = some cation shares two vacancies. "
+                        "Combines with --max-bonds-lost")
     general.add_argument("--face-band", type=float, default=0.5,
                    help="[general] half-width of the neutral mid-plane band (A)")
     general.add_argument("--cluster-vac", type=int, default=None, metavar="M",
@@ -218,8 +237,17 @@ def parse_args(argv=None):
             die("POSCAR is required in general mode (not using --refine)")
         if args.nvac < 1:
             die("--nvac must be >= 1")
+        if args.dopant and args.nanoparticle:
+            die("--dopant is only supported for slabs, not with --nanoparticle")
         if args.cluster_vac is not None and args.cluster_vac < 2:
             die("--cluster-vac must be >= 2")
+        if args.min_bonds_lost is not None:
+            if args.min_bonds_lost < 1:
+                die("--min-bonds-lost must be >= 1")
+            if args.max_bonds_lost is not None and args.min_bonds_lost > args.max_bonds_lost:
+                die("--min-bonds-lost cannot be larger than --max-bonds-lost")
+            if args.nvac == 1:
+                warn("--min-bonds-lost needs --nvac > 1 and is ignored with a single vacancy.")
         if (args.balanced or args.dedup_local or args.pair_samples_per_type is not None
                 or args.min_red_dist > 0):
             warn("--balanced / --dedup-local / --pair-samples-per-type / --min-red-dist "

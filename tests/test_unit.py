@@ -297,6 +297,7 @@ GENERAL = [
     ("shell_nnn_pref", ["--nvac", "2", "--red-shell", "nnn_pref", *ALL], 373),
     ("shell_nnn_strict", ["--nvac", "2", "--red-shell", "nnn_strict", *ALL], 90),
     ("three_vacancies", ["--nvac", "3", *ALL, "--min-vac-dist", "3.5"], 1223),
+    ("min_bonds_lost", ["--nvac", "2", *ALL, "--min-vac-dist", "3.5", "--min-bonds-lost", "2"], 156),
 ]
 
 
@@ -502,6 +503,103 @@ def test_cluster_vac_estimates_the_number_of_vacancy_sets(np_poscar, tmp_path):
     assert len(lines) == 6 and len({l.split(",")[0] for l in lines}) == 6
     assert abs(sum(float(l.split(",")[2]) for l in lines) - est) / est < 1e-3
     assert "# cluster_vac=6" in (tmp_path / "cv" / "summary.csv").read_text()
+
+
+def test_min_bonds_lost_is_a_subset_of_the_max_bonds_lost_sets():
+    """--min-bonds-lost keeps only the vacancy sets in which some cation shares >= N
+    vacancies; N = 1 changes nothing, and min > max is refused."""
+    base = G + ["--nvac", "2", *ALL, "--min-vac-dist", "3.5"]
+
+    def sets(flags):
+        out = run_cli(base + flags, EX01)[1]
+        return int(re.search(r"filtered\): (\d+)", out).group(1))
+
+    assert sets(["--min-bonds-lost", "1"]) == sets([])
+    assert 0 < sets(["--min-bonds-lost", "2"]) < sets([])
+    with pytest.raises(TapasError, match="cannot be larger"):
+        run_cli(base + ["--min-bonds-lost", "3", "--max-bonds-lost", "2"], EX01)
+
+
+def test_cluster_vac_honours_min_bonds_lost(np_poscar, tmp_path):
+    """The sampler of --cluster-vac enforces --min-bonds-lost by rejection, and its
+    estimate of the admissible sets still agrees with the exact enumeration."""
+    base = ["POSCAR_NP", "--nanoparticle", "--nvac", "3", "--min-vac-dist", "3.5",
+            "--min-bonds-lost", "2", "--symprec", "0.05", "--max-red-combos", "4"]
+    status, out = run_cli(base + ["--dry-run"], np_poscar)
+    assert status == 0
+    exact = int(re.search(r"Vacancy sets after symmetry dedup: (\d+)", out).group(1))
+    status, out = run_cli(base + ["--cluster-vac", "6", "--vac-samples", "20000",
+                                  "--out", str(tmp_path / "cv")], np_poscar)
+    assert status == 0
+    est = float(re.search(r"estimated ([0-9.e+]+) symmetry-unique", out).group(1))
+    assert abs(est - exact) / exact < 0.15
+
+
+@pytest.fixture(scope="module")
+def zr_poscar(tmp_path_factory):
+    """The CeO2(110) demo slab with two Ce replaced by Zr (one in the top and one in the
+    next cation layer)."""
+    from ase.io import write
+    d = tmp_path_factory.mktemp("zr")
+    atoms = read(EX01 / "POSCAR_CeO2_110_demo")
+    ce = [a.index for a in atoms if a.symbol == "Ce"]
+    order = np.argsort(atoms.positions[ce, 2])
+    for i in (ce[order[-1]], ce[order[-9]]):
+        atoms[i].symbol = "Zr"
+    write(d / "POSCAR_zr", atoms, format="vasp", direct=True, sort=True)
+    return d
+
+
+ZR = ["POSCAR_zr", "--host-coord", "3", "4", "--r-nn", "2.6", "--r-nnn", "4.8", "--seed", "42",
+      "--symprec", "0.01", "--max-red-combos", "15", "--dopant", "Zr", "--nvac", "2", *ALL,
+      "--min-vac-dist", "3.5", "--max-bonds-lost", "1"]
+
+
+def test_dopant_counts_match_the_zr_doping_script(zr_poscar):
+    """Golden numbers of the standalone Zr-doping script this option replaces (same
+    flags): the Zr atoms break the symmetry (4 operations), 132 vacancy sets pass the
+    filters and 42 are symmetry-unique, 550 configurations at --max-red-combos 15."""
+    status, out = run_cli(ZR + ["--dry-run"], zr_poscar)
+    assert status == 0 and n_unique(out) == 550
+    assert "Vacancy sets after symmetry dedup: 42 (from 132)" in out
+    assert "Symmetry operations: 4" in out and "Slab: Ce10Zr2O24" in out
+
+
+def test_dopant_is_never_reduced_and_is_recorded_for_refine_and_cluster(zr_poscar, tmp_path):
+    status, out = run_cli(ZR + ["--nvac", "1", "--out", str(tmp_path / "gen")], zr_poscar)
+    assert status == 0
+    cfgs = sorted((tmp_path / "gen").glob("cfg_*"))
+    for cfg in cfgs:
+        poscar = read(cfg / "POSCAR")
+        assert poscar.get_chemical_symbols().count("Zr") == 2
+        info = (cfg / "config_info.txt").read_text()
+        assert "# dopants=Zr" in info and " Zr=2" in info
+        # every vacancy and every polaron line carries the distance to both Zr atoms
+        for line in info.splitlines():
+            if line.lstrip().startswith(("vac O idx", "Ce3+ orig_idx")):
+                assert "d(Zr1[idx=" in line and "d(Zr2[idx=" in line
+        # polarons are Ce sites only: the Zr atoms are untouched by the La substitution
+        assert poscar.get_chemical_symbols().count("La") == 2
+    cfg = cfgs[len(cfgs) // 2]
+    # --refine and --cluster take the dopant from config_info.txt, no flag needed
+    status, out = run_cli(["--refine", str(cfg), "--balanced", "--out", str(tmp_path / "ref")],
+                          zr_poscar)
+    assert status == 0 and "dopants = Zr (from config_info.txt)" in out
+    assert "Zr=2" in (tmp_path / "ref" / "cfg_00000" / "config_info.txt").read_text()
+    status, out = run_cli(["--refine", str(cfg), "--cluster", "3", "--out", str(tmp_path / "cl")],
+                          zr_poscar)
+    assert status == 0 and "dopants = Zr (from config_info.txt)" in out
+    assert "# dopants=Zr" in (tmp_path / "cl" / "cfg_00000" / "config_info.txt").read_text()
+
+
+def test_dopant_is_refused_for_nanoparticles(np_poscar):
+    with pytest.raises(TapasError, match="only supported for slabs"):
+        run_cli(["POSCAR_NP", "--nanoparticle", "--dopant", "Zr", "--nvac", "1"], np_poscar)
+
+
+def test_dopant_cannot_be_the_host():
+    with pytest.raises(TapasError, match="host, proxy or anion"):
+        validate_and_center(read(EX01 / "POSCAR_CeO2_110_demo"), "Ce", "La", "O", dopants=("Ce",))
 
 
 def test_cluster_vac_rejects_a_single_cluster(np_poscar):

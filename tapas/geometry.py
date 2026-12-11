@@ -51,7 +51,7 @@ def _center_particle(atoms, min_gap=6.0):
     return atoms, min(gaps_A)
 
 
-def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=False):
+def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=False, dopants=()):
     """Validate the structure contains the expected species and re-center it so
     the vacuum gap lies at the cell boundary along z (slab) or around the
     particle in the three directions (nanoparticle).
@@ -74,6 +74,11 @@ def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=Fal
         The structure is an isolated particle in a box (vacuum in all three
         directions), not a slab. It is centred in the box and returned with
         pbc = False (see `_center_particle`).
+    dopants : sequence of str
+        Non-reducible substituent cations present in the structure (e.g. Zr in
+        Zr-doped CeO2). They are accepted without warning; they are never vacancy
+        neighbours to be reduced, but they take part in the radii calibration and in
+        the coordination check (see `cation_indices`).
 
     Returns
     -------
@@ -87,9 +92,16 @@ def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=Fal
     if strict:
         if host not in syms or anion not in syms:
             die(f"The POSCAR must contain {host} and {anion}; it contains {sorted(syms)}")
-    extra = syms - {host, anion, proxy}
+    extra = syms - {host, anion, proxy, *dopants}
     if extra:
         warn(f"unexpected species in the structure: {sorted(extra)} (ignored)")
+    for d in dopants:
+        if d in (host, proxy, anion):
+            die(f"--dopant {d} is the host, proxy or anion species")
+        if strict and d not in syms:
+            warn(f"--dopant {d} is not present in the structure")
+    if dopants and nanoparticle:
+        die("--dopant is only supported for slabs, not with --nanoparticle")
 
     if nanoparticle:
         return _center_particle(atoms)
@@ -261,14 +273,14 @@ def layer_tag_allowed(tag, keys):
     return any(tag.startswith(k) for k in keys)
 
 
-def suggest_radii(atoms, host, anion):
-    """Suggest r_nn and r_nnn from the real host-anion distance distribution.
+def suggest_radii(atoms, host, anion, dopants=()):
+    """Suggest r_nn and r_nnn from the real cation-anion distance distribution.
 
     The first large gap after the first coordination shell defines r_nn;
     the next gap defines r_nnn. Returned values are only suggestions;
-    explicit --r-nn/--r-nnn override them.
+    explicit --r-nn/--r-nnn override them. Dopant cations count as cations here.
     """
-    ce = [a.index for a in atoms if a.symbol == host]
+    ce = cation_indices(atoms, host, dopants).tolist()
     o = [a.index for a in atoms if a.symbol == anion]
     _, D = get_distances(atoms.positions[o], atoms.positions[ce],
                          cell=atoms.cell, pbc=atoms.pbc)
@@ -281,16 +293,17 @@ def suggest_radii(atoms, host, anion):
     return round(r_nn, 3), round(r_nnn, 3)
 
 
-def coordination_check(atoms, allowed_o, r_nn, host, allowed_coord, force=False):
-    """Sanity-check that each candidate anion has a host coordination in the
+def coordination_check(atoms, allowed_o, r_nn, host, allowed_coord, force=False, dopants=()):
+    """Sanity-check that each candidate anion has a cation coordination in the
     allowed set (e.g. {3, 4} for fluorite). Aborts on failure unless force.
+    Dopant cations count as cations here.
 
     Returns
     -------
     coord : dict[int, int]
         anion index -> number of host cations within r_nn.
     """
-    ce_idx = np.array([a.index for a in atoms if a.symbol == host])
+    ce_idx = cation_indices(atoms, host, dopants)
     bad = []
     coord = {}
     for o in allowed_o:
@@ -305,7 +318,7 @@ def coordination_check(atoms, allowed_o, r_nn, host, allowed_coord, force=False)
         if force:
             warn(msg + " Continuing anyway.")
         else:
-            r1, r2 = suggest_radii(atoms, host, atoms[allowed_o[0]].symbol)
+            r1, r2 = suggest_radii(atoms, host, atoms[allowed_o[0]].symbol, dopants)
             die(msg + f"\nSuggested: --r-nn {r1} --r-nnn {r2}.")
     return coord
 
@@ -315,10 +328,17 @@ def host_indices(atoms, host):
     return np.flatnonzero(np.asarray(atoms.get_chemical_symbols()) == host)
 
 
+def cation_indices(atoms, host, dopants=()):
+    """Indices of all cations, host and dopants (int array, ascending)."""
+    syms = np.asarray(atoms.get_chemical_symbols())
+    return np.flatnonzero(np.isin(syms, [host, *dopants]))
+
+
 def shells_for_vacancy(atoms, o_index, r_nn, r_nnn, host):
     """Return (nn, nnn) host-atom indices for the anion site at `o_index`,
     using minimum-image distances. Host atoms beyond r_nnn are excluded by
-    construction (never reduced-cation candidates)."""
+    construction (never reduced-cation candidates). Dopant cations are never
+    returned: they are not reducible, so they are not candidate polaron sites."""
     ce_idx = host_indices(atoms, host)
     d = atoms.get_distances(o_index, ce_idx, mic=True)
     nn = ce_idx[d < r_nn].tolist()

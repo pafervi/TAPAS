@@ -15,7 +15,7 @@ import numpy as np
 from ase.io import write
 
 from .clustering import cluster_arrangements
-from .common import die, warn, stable_hash
+from .common import die, warn, stable_hash, get_dopants
 from .fixed_set import load_fixed_vacancy_set
 from .geometry import cation_depth_labels, host_indices, suggest_radii
 from .io import write_config, write_config_info, provenance_header
@@ -73,14 +73,15 @@ def _write_outputs(args, res, fixed, ce, perms, out_dir, provenance):
         h = stable_hash(lab)
         cfg_dir = os.path.join(out_dir, name)
         proxy_written, counts, cons = write_config(atoms, list(vac_combo), list(red), cfg_dir,
-                                                   args.host_cation, args.proxy_cation, args.anion)
+                                                   args.host_cation, args.proxy_cation, args.anion,
+                                                   get_dopants(args))
         info_path = os.path.join(cfg_dir, "config_info.txt")
         write_config_info(info_path, atoms, provenance, name, os.path.abspath(poscar_path), fixed.n_vac,
                           mode_tag="cluster_representative", pair_type="-".join(sorted(labels)),
                           dedup_hash=h, counts=counts, host=args.host_cation, proxy=args.proxy_cation,
                           anion=args.anion, vac_combo=vac_combo, info_layers=None, face_fn=None,
                           red_sites=red, red_labels=labels, shell_pools=shell_pools,
-                          proxy_written=proxy_written, constraints=cons)
+                          proxy_written=proxy_written, constraints=cons, dopants=get_dopants(args))
         with open(info_path, "a") as fh:
             fh.write(f"\n# CLUSTER REPRESENTATIVE\n# rep={r} cluster_size={int(sizes[r])} "
                      f"sample_frac_pct={frac:.3f} coulomb_proxy={coul:.3f}\n")
