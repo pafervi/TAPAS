@@ -124,7 +124,8 @@ def cluster_arrangements(cat_pos, cell, vac_pos, NN, NNN, red_per_vac, *,
                          nsamples=100000, k=200, balanced=True, holdout=20000, seed=42,
                          red_shell="both", min_red_dist=0.0, layer_gap=None,
                          bin_scale=None, strata="quota", site_perms=None, exhaustive_max=1000000,
-                         r2_diagnostic=True, periodic=True, layer_labels=None, log=print):
+                         r2_diagnostic=True, periodic=True, layer_labels=None, dopant_pos=None,
+                         log=print):
     """Sample, describe and cluster the reduced-cation arrangements.
 
     Parameters
@@ -144,6 +145,8 @@ def cluster_arrangements(cat_pos, cell, vac_pos, NN, NNN, red_per_vac, *,
     r2_diagnostic : log the Coulomb-proxy variance explained for k/4..2k (costs ~4 extra K-means fits)
     periodic, layer_labels : isolated particle instead of a slab (periodic=False: plain
         distances; layer_labels: depth of every host cation in place of the z layers)
+    dopant_pos : optional (D, 3) positions of non-reducible dopant atoms; adds the
+        distance-to-nearest-dopant block to the descriptor (see descriptor.Descriptor)
 
     Returns a dict with the sampled (or enumerated) sets S (indices into cat_pos), cluster
     labels, representatives, sizes, PCA coordinates and diagnostics.
@@ -156,7 +159,7 @@ def cluster_arrangements(cat_pos, cell, vac_pos, NN, NNN, red_per_vac, *,
 
     desc = Descriptor(cat_pos, cell, vac_pos, NN, NNN, red_per_vac, bin_scale=bin_scale,
                       layer_gap=layer_gap, site_perms=site_perms, periodic=periodic,
-                      layer_labels=layer_labels)
+                      layer_labels=layer_labels, dopant_pos=dopant_pos)
     space = ArrangementSpace(desc.Dcc, NN, NNN, red_per_vac, red_shell=red_shell, balanced=balanced,
                              min_red_dist=min_red_dist, strata=strata, log=log)
     total_space = math.comb(N, K)

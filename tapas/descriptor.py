@@ -3,7 +3,9 @@
 Five blocks of equal importance: reduced cations per cation layer; NN and NNN
 counts per vacancy; histogram of reduced-vacancy distances; histogram of
 reduced-reduced distances; a Coulomb-like proxy and the number of adjacent
-reduced cations. Distances use the minimum image in x and y only.
+reduced cations. With dopants (--dopant) a sixth block is added: histogram of the
+distance from each reduced cation to its nearest dopant. Distances use the minimum
+image in x and y only.
 """
 
 import math
@@ -37,10 +39,15 @@ class Descriptor:
     site_perms : optional symmetry operations of the cation sites that map the
         vacancy set onto itself; the descriptor is computed on the canonical
         image of every set, so symmetry-equivalent sets share one descriptor
+    dopant_pos : optional (D, 3) positions of non-reducible dopant atoms. Adds a block
+        with the number of reduced cations in each bin of the distance to their nearest
+        dopant (same bins as the reduced-vacancy distances). Dopants are fixed under the
+        symmetry operations, so the block is invariant under `site_perms`
     """
 
     def __init__(self, cat_pos, cell, vac_pos, NN, NNN, red_per_vac, bin_scale=None,
-                 layer_gap=None, site_perms=None, periodic=True, layer_labels=None):
+                 layer_gap=None, site_perms=None, periodic=True, layer_labels=None,
+                 dopant_pos=None):
         self.N, self.V = len(cat_pos), len(vac_pos)
         self.NN, self.NNN, self.red_per_vac = NN, NNN, red_per_vac
         self.Dcv = xy_distances(cell, vac_pos, cat_pos, periodic)     # V x N
@@ -67,6 +74,13 @@ class Descriptor:
                 layer[order[i]] = L
             self.layer, self.nl = layer, L + 1
         self.block_sizes = [self.nl, 2 * self.V, len(self.cv_edges) + 1, len(self.cc_edges), 2]
+        self.Mdop = None
+        if dopant_pos is not None and len(dopant_pos):
+            self.d_dop = xy_distances(cell, cat_pos, dopant_pos, periodic).min(1)     # N
+            nb = len(self.cv_edges) + 1
+            self.Mdop = (np.digitize(self.d_dop, self.cv_edges)[:, None]
+                         == np.arange(nb)[None, :]).astype(np.float32)               # N x nb
+            self.block_sizes.append(nb)
 
     def _describe(self, Sx):
         N, Dcc, Dcv, NN, NNN = self.N, self.Dcc, self.Dcv, self.NN, self.NNN
@@ -88,7 +102,10 @@ class Descriptor:
         e_ee = 0.5 * ((oh @ invD) * oh).sum(1)
         e_ev = oh @ (1.0 / Dcv).sum(0).astype(np.float32)
         coul = e_ee - self.red_per_vac * e_ev   # reduced (-1) repel, vacancy (+red_per_vac) attracts
-        return [lay, pv, hv, hc, np.stack([coul, hc[:, 0]], 1)], coul
+        blocks = [lay, pv, hv, hc, np.stack([coul, hc[:, 0]], 1)]
+        if self.Mdop is not None:
+            blocks.append(oh @ self.Mdop)
+        return blocks, coul
 
     def __call__(self, Sx):
         """Descriptor matrix (n, n_features) and Coulomb proxy (n,) of the sets Sx."""

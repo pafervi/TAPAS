@@ -100,8 +100,6 @@ def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=Fal
             die(f"--dopant {d} is the host, proxy or anion species")
         if strict and d not in syms:
             warn(f"--dopant {d} is not present in the structure")
-    if dopants and nanoparticle:
-        die("--dopant is only supported for slabs, not with --nanoparticle")
 
     if nanoparticle:
         return _center_particle(atoms)
@@ -192,29 +190,29 @@ def classify_anion_layers(atoms, anion, layer_tol=None):
     return info, layers
 
 
-def _anion_depth(atoms, host, anion, r_nn):
-    """Host-anion bond matrix and the depth of every anion of an isolated particle.
+def _anion_depth(atoms, host, anion, r_nn, dopants=()):
+    """Cation-anion bond matrix and the depth of every anion of an isolated particle.
 
-    An anion is bonded to the host cations closer than `r_nn`. Anions with fewer
-    host neighbours than the bulk value (the largest coordination found) are on
-    the surface, depth 0. Depth d + 1 are the anions that share a host cation
+    An anion is bonded to the cations (host and dopants) closer than `r_nn`. Anions
+    with fewer cation neighbours than the bulk value (the largest coordination found)
+    are on the surface, depth 0. Depth d + 1 are the anions that share a cation
     with an anion of depth d and are not yet classified, so the depth counts
-    the host-cation hops to the nearest surface anion.
+    the cation hops to the nearest surface anion.
 
-    Returns (anion indices, host indices, bool bond matrix (anions x hosts), depth array).
+    Returns (anion indices, cation indices, bool bond matrix (anions x cations), depth array).
     """
-    an, ce = host_indices(atoms, anion), host_indices(atoms, host)
+    an, ce = host_indices(atoms, anion), cation_indices(atoms, host, dopants)
     _, D = get_distances(atoms.positions[an], atoms.positions[ce], cell=atoms.cell, pbc=atoms.pbc)
     B = D < r_nn
     cn = B.sum(1)
     if (cn == 0).any():
-        die(f"{int((cn == 0).sum())} {anion} atom(s) have no {host} neighbour within r_nn = "
+        die(f"{int((cn == 0).sum())} {anion} atom(s) have no cation neighbour within r_nn = "
             f"{r_nn} A; check --r-nn.")
     bulk = int(cn.max())
     depth = np.full(len(an), -1)
     depth[cn < bulk] = 0
     if not (depth == 0).any():
-        die(f"Every {anion} atom has {bulk} {host} neighbours within r_nn = {r_nn} A: no "
+        die(f"Every {anion} atom has {bulk} cation neighbours within r_nn = {r_nn} A: no "
             "surface anion found, so the structure does not look like a finite particle "
             "(check --r-nn).")
     adj = (B.astype(np.int32) @ B.T.astype(np.int32)) > 0           # share a host cation
@@ -229,14 +227,15 @@ def _anion_depth(atoms, host, anion, r_nn):
     return an, ce, B, depth
 
 
-def classify_anion_depth(atoms, host, anion, r_nn):
+def classify_anion_depth(atoms, host, anion, r_nn, dopants=()):
     """Tag the anion sites of an isolated particle by their depth below the surface.
 
     Same output as `classify_anion_layers`, so the `--vac-layers` groups work the
     same way, but the tag follows the host-anion coordination instead of the z
     layers: `surf` (fewer host neighbours than in the bulk), `subsurf` (fully
     coordinated and bonded to a host cation that also binds a surface anion),
-    `inner_{d}` (d host-cation hops from the surface, d >= 2).
+    `inner_{d}` (d host-cation hops from the surface, d >= 2). Dopant cations count
+    as cations here, so replacing a host atom by a dopant does not change the classes.
 
     Returns
     -------
@@ -245,7 +244,7 @@ def classify_anion_depth(atoms, host, anion, r_nn):
     layers : list[list[int]]
         Anion atom indices of every depth, from the surface inwards.
     """
-    an, _, _, depth = _anion_depth(atoms, host, anion, r_nn)
+    an, _, _, depth = _anion_depth(atoms, host, anion, r_nn, dopants)
     info, layers = {}, [[] for _ in range(int(depth.max()) + 1)]
     for a, d in zip(an, depth):
         d = int(d)
@@ -254,17 +253,18 @@ def classify_anion_depth(atoms, host, anion, r_nn):
     return info, layers
 
 
-def cation_depth_labels(atoms, host, anion, r_nn):
+def cation_depth_labels(atoms, host, anion, r_nn, dopants=()):
     """Depth of every host cation of an isolated particle (array in the order of
     `host_indices`): the smallest depth of the anions it is bonded to, so 0 are the
     cations that bind a surface anion. Used as the "layer" feature of the
-    cluster-mode descriptor, where a slab uses the z layers."""
-    _, ce, B, depth = _anion_depth(atoms, host, anion, r_nn)
+    cluster-mode descriptor, where a slab uses the z layers. Dopants take part in the
+    depth of the anions but are not returned."""
+    _, ce, B, depth = _anion_depth(atoms, host, anion, r_nn, dopants)
     out = np.full(len(ce), int(depth.max()) + 1)
     for j in range(len(ce)):
         if B[:, j].any():
             out[j] = depth[B[:, j]].min()
-    return out
+    return out[np.asarray(atoms.get_chemical_symbols())[ce] == host]
 
 
 def layer_tag_allowed(tag, keys):

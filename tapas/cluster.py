@@ -145,9 +145,17 @@ def run_cluster(args):
         # replaces the z layers of a slab
         if args.layer_gap is not None:
             warn("--layer-gap is ignored with --nanoparticle (cation depth classes are used)")
-        r_nn = fixed.prov.get("r_nn") or suggest_radii(atoms, args.host_cation, args.anion)[0]
+        r_nn = (fixed.prov.get("r_nn")
+                or suggest_radii(atoms, args.host_cation, args.anion, get_dopants(args))[0])
         kwargs.update(layer_gap=None, periodic=False,
-                      layer_labels=cation_depth_labels(atoms, args.host_cation, args.anion, r_nn))
+                      layer_labels=cation_depth_labels(atoms, args.host_cation, args.anion, r_nn,
+                                                       get_dopants(args)))
+    dopants = get_dopants(args)
+    if dopants:
+        dop = np.flatnonzero(np.isin(atoms.get_chemical_symbols(), dopants))
+        kwargs.update(dopant_pos=atoms.positions[dop])
+        print(f"  {len(dop)} dopant atom(s) ({', '.join(dopants)}): the distance of each reduced "
+              "cation to its nearest dopant is a descriptor block")
     res = cluster_arrangements(atoms.positions[ce], atoms.cell, atoms.positions[list(vac_indices)],
                                NN, NNN, args.red_per_vac, site_perms=site_perms, **kwargs)
     if args.dry_run:

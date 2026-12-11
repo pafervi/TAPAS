@@ -592,9 +592,64 @@ def test_dopant_is_never_reduced_and_is_recorded_for_refine_and_cluster(zr_posca
     assert "# dopants=Zr" in (tmp_path / "cl" / "cfg_00000" / "config_info.txt").read_text()
 
 
-def test_dopant_is_refused_for_nanoparticles(np_poscar):
-    with pytest.raises(TapasError, match="only supported for slabs"):
-        run_cli(["POSCAR_NP", "--nanoparticle", "--dopant", "Zr", "--nvac", "1"], np_poscar)
+@pytest.fixture(scope="module")
+def zr_np_poscar(tmp_path_factory):
+    """The fluorite nanoparticle with its central Ce13 atom replaced by Zr (same lattice)."""
+    from ase.io import write
+    d = tmp_path_factory.mktemp("zrnp")
+    atoms = fluorite_cluster()
+    atoms[int(np.argmin(np.linalg.norm(atoms.positions - atoms.positions[:13].mean(0), axis=1)[:13]))
+          ].symbol = "Zr"
+    write(d / "POSCAR_NP_Zr", atoms, format="vasp")
+    return d
+
+
+def test_dopant_does_not_change_the_nanoparticle_depth_classes(np_poscar, zr_np_poscar):
+    """A dopant is a cation for the anion depth: swapping one Ce for Zr in the lattice
+    leaves every anion in the same class, with or without --dopant on the pristine run."""
+    from tapas.geometry import cation_depth_labels, classify_anion_depth
+    pure, _ = validate_and_center(read(np_poscar / "POSCAR_NP"), "Ce", "La", "O", nanoparticle=True)
+    doped, _ = validate_and_center(read(zr_np_poscar / "POSCAR_NP_Zr"), "Ce", "La", "O",
+                                   nanoparticle=True, dopants=("Zr",))
+    a, _ = classify_anion_depth(pure, "Ce", "O", 3.3)
+    b, _ = classify_anion_depth(doped, "Ce", "O", 3.3, ("Zr",))
+    assert {i: t for i, (_, t) in a.items()} == {i: t for i, (_, t) in b.items()}
+    assert len(cation_depth_labels(doped, "Ce", "O", 3.3, ("Zr",))) == 12      # host cations only
+
+
+def test_dopant_nanoparticle_general_refine_and_cluster(zr_np_poscar, tmp_path):
+    base = ["POSCAR_NP_Zr", "--nanoparticle", "--dopant", "Zr", "--nvac", "1", "--symprec", "0.05",
+            "--max-red-combos", "4"]
+    status, out = run_cli(base + ["--out", str(tmp_path / "gen")], zr_np_poscar)
+    assert status == 0 and "Nanoparticle: Ce12Zr1O32" in out and n_unique(out) >= 1
+    cfgs = sorted((tmp_path / "gen").glob("cfg_*"))
+    info = (cfgs[0] / "config_info.txt").read_text()
+    assert "# system=nanoparticle" in info and "# dopants=Zr" in info
+    assert read(cfgs[0] / "POSCAR").get_chemical_symbols().count("Zr") == 1
+    status, out = run_cli(["--refine", str(cfgs[0]), "--balanced", "--dry-run"], zr_np_poscar)
+    assert status == 0 and "dopants = Zr (from config_info.txt)" in out
+    status, out = run_cli(["--cluster", "3", "--refine", str(cfgs[0]), "--out", str(tmp_path / "cl")],
+                          zr_np_poscar)
+    assert status == 0 and "descriptor block" in out
+    assert len(list((tmp_path / "cl").glob("cfg_*"))) == 3
+
+
+def test_descriptor_dopant_block():
+    """--dopant adds one block (reduced cations per bin of distance to the nearest dopant)
+    to the descriptor; without dopants the descriptor is unchanged."""
+    cat, cell, vac, NN, NNN = synthetic(N=20, V=3, seed=5)
+    plain = Descriptor(cat, cell, vac, NN, NNN, 2)
+    dop_pos = np.array([[0.3, 0.2, float(cat[:, 2].max()) + 2.0]])
+    doped = Descriptor(cat, cell, vac, NN, NNN, 2, dopant_pos=dop_pos)
+    assert len(doped.block_sizes) == len(plain.block_sizes) + 1
+    rng = np.random.default_rng(0)
+    S = np.array([sorted(rng.choice(20, 6, replace=False)) for _ in range(5)])
+    Xp, cp = plain(S)
+    Xd, cd = doped(S)
+    assert Xd.shape[1] == Xp.shape[1] + doped.block_sizes[-1]
+    assert np.array_equal(Xd[:, :Xp.shape[1]], Xp) and np.array_equal(cd, cp)
+    assert (Xd[:, Xp.shape[1]:].sum(1) == 6).all()          # every reduced cation lands in one bin
+    assert plain.block_weights().shape[0] == Xp.shape[1]
 
 
 def test_dopant_cannot_be_the_host():

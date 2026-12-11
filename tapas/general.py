@@ -79,16 +79,16 @@ def run_general(args):
 
     n_host = sum(1 for a in atoms if a.symbol == args.host_cation)
     n_anion = sum(1 for a in atoms if a.symbol == args.anion)
+    n_dop = "".join(f"{d}{sum(1 for a in atoms if a.symbol == d)}" for d in dopants)
     if nano:
-        print(f" Nanoparticle: {args.host_cation}{n_host}{args.anion}{n_anion}  |  "
+        print(f" Nanoparticle: {args.host_cation}{n_host}{n_dop}{args.anion}{n_anion}  |  "
               f"smallest vacuum gap: {vacuum:.2f} A (non-periodic)")
     else:
-        n_dop = "".join(f"{d}{sum(1 for a in atoms if a.symbol == d)}" for d in dopants)
         print(f" Slab: {args.host_cation}{n_host}{n_dop}{args.anion}{n_anion}  |  "
               f"detected vacuum: {vacuum:.2f} A")
-        if dopants:
-            print(f"  Dopants: {', '.join(dopants)} (not reducible: never polaron sites; "
-                  "counted as cations in the radii calibration and coordination check)")
+    if dopants:
+        print(f"  Dopants: {', '.join(dopants)} (not reducible: never polaron sites; "
+              "counted as cations in the radii calibration, coordination check and anion depth)")
 
     r1, r2 = suggest_radii(atoms, args.host_cation, args.anion, dopants)
     r_nn = args.r_nn if args.r_nn is not None else r1
@@ -100,7 +100,7 @@ def run_general(args):
     print(f" Radii: r_nn={r_nn} A, r_nnn={r_nnn} A ({radii_src})")
 
     if nano:
-        info, layers = classify_anion_depth(atoms, args.host_cation, args.anion, r_nn)
+        info, layers = classify_anion_depth(atoms, args.host_cation, args.anion, r_nn, dopants)
         print("  Anion depth classes: "
               + ", ".join(f"{(info[l[0]][1])}={len(l)}" for l in layers))
     else:

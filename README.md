@@ -13,7 +13,7 @@ The defaults target fluorite-type oxides such as CeO2 (one O vacancy releases tw
 [Requirements](#requirements) ·
 [Usage](#usage) ·
 [How it works](#how-it-works) ·
-[Doped slabs](#doped-slabs---dopant) ·
+[Doped structures](#doped-structures---dopant) ·
 [Nanoparticles](#nanoparticles---nanoparticle) ·
 [Output format](#output-format) ·
 [Arguments](#arguments) ·
@@ -366,7 +366,7 @@ The number after the filters is exact for small strata and a Monte Carlo estimat
 
 Filters: the local-neutrality filter (on by default, `--no-balanced` disables it) keeps only arrangements in which every vacancy can give its `red_per_vac` electrons to reduced cations of its own NN+NNN shell, without sharing (a bipartite matching, equivalent to `--balanced` in the refinement mode); `--min-red-dist` removes arrangements with two reduced cations closer than the given distance.
 
-**2. Descriptor.** Permutation-invariant, in five blocks of equal importance: reduced cations per cation layer; NN and NNN counts per vacancy; histogram of reduced-vacancy distances; histogram of reduced-reduced distances; a Coulomb-like proxy `sum 1/r(e-e) - red_per_vac sum 1/r(e-v)` and the number of adjacent reduced cations. Distances use the minimum image in x and y only (slab with the surface normal along z, as in the rest of TAPAS). If the pristine slab has symmetry operations that map the vacancy set onto itself, the descriptor is computed on the canonical image of each set under those operations, so symmetry-equivalent arrangements share one descriptor and fall in the same cluster. The bin edges are tuned for CeO2 and rescaled by `d_cc / 3.8 A` (`--bin-scale` overrides), where `d_cc` is the median nearest cation-cation distance; cation layers are split at a z gap of `0.4 d_cc` (`--layer-gap`).
+**2. Descriptor.** Permutation-invariant, in five blocks of equal importance (six with `--dopant`, see [Doped structures](#doped-structures---dopant)): reduced cations per cation layer; NN and NNN counts per vacancy; histogram of reduced-vacancy distances; histogram of reduced-reduced distances; a Coulomb-like proxy `sum 1/r(e-e) - red_per_vac sum 1/r(e-v)` and the number of adjacent reduced cations. Distances use the minimum image in x and y only (slab with the surface normal along z, as in the rest of TAPAS). If the pristine slab has symmetry operations that map the vacancy set onto itself, the descriptor is computed on the canonical image of each set under those operations, so symmetry-equivalent arrangements share one descriptor and fall in the same cluster. The bin edges are tuned for CeO2 and rescaled by `d_cc / 3.8 A` (`--bin-scale` overrides), where `d_cc` is the median nearest cation-cation distance; cation layers are split at a z gap of `0.4 d_cc` (`--layer-gap`).
 
 **3. Clustering.** Features are standardised, PCA keeps 97 % of the variance, K-means with `K_rep` clusters. The representative is the sample closest to its centroid and the sample fraction is the cluster size over the number of samples. As a diagnostic, the share of the variance of the Coulomb proxy explained by the clusters is printed for `K_rep/4, K_rep/2, K_rep, 2 K_rep`; the proxy is itself a descriptor feature, so this only checks self-consistency and is not an energy validation.
 
@@ -376,15 +376,15 @@ The sample is uniform within each stratum, not over the whole space, and it cove
 
 **Output** (`--out`, default `<cfg_dir>_clustered`): one `cfg_NNNNN/` per representative with a `POSCAR` (vacancies removed from the pristine slab, reduced cations substituted by the proxy) and a `config_info.txt` that records the cluster size and sample fraction, `summary.csv` (cluster size, `sample_frac_pct`, NN/NNN counts, per-layer counts, Coulomb proxy, reduced-cation atom indices base 0, labels), `representatives.xyz` (extxyz, reduced cations with tag 1), `samples.npz` (`samples`, `labels`, `reps`, `weights`, `cation_atom`) and `clusters.png`.
 
-## Doped slabs (`--dopant`)
+## Doped structures (`--dopant`)
 
-For a slab in which some host cations are replaced by a **non-reducible** cation (e.g. Zr in Zr-doped CeO2), pass its symbol with `--dopant Zr` (several symbols allowed). The POSCAR keeps the dopant atoms; TAPAS treats them as follows:
+For a slab or nanoparticle in which some host cations are replaced by a **non-reducible** cation (e.g. Zr in Zr-doped CeO2), pass its symbol with `--dopant Zr` (several symbols allowed). The POSCAR keeps the dopant atoms; TAPAS treats them as follows:
 
 - A dopant is **never reduced and never a polaron site**: the NN/NNN pools and the reduced-cation placements contain host cations only. `--max-bonds-lost` / `--min-bonds-lost` also count host-cation bonds only.
-- Dopants count as **cations** when the radii are auto-calibrated and in the `--host-coord` check, so the coordination of an anion site is the number of host plus dopant cations within `--r-nn`.
+- Dopants count as **cations** when the radii are auto-calibrated, in the `--host-coord` check, and (with `--nanoparticle`) in the anion depth classes, so the coordination of an anion site is the number of host plus dopant cations within `--r-nn`; swapping a host atom for a dopant on the same lattice does not change the classes.
+- In `--cluster` the descriptor gets a sixth block: the number of reduced cations in each bin of the distance to their nearest dopant (same bins as the reduced-vacancy histogram). Without dopants the descriptor is unchanged.
 - The dopant atoms are part of the structure whose space group deduplicates the configurations, so the symmetry operations of the doped slab are used (usually far fewer than for the pristine slab). Raise `--symprec` if the doped slab is relaxed.
 - `config_info.txt` lists the distance from every vacancy and every polaron to each dopant atom (`d(Zr1[idx=N])=...A`), and the composition line includes the dopant. The option is recorded in the provenance header (`# dopants=Zr`) and read back by `--refine` and `--cluster`.
-- Slabs only: it is refused with `--nanoparticle`.
 
 ```bash
 python tapas.py POSCAR_ZrCeO2 --dopant Zr --nvac 2 --vac-layers surf,subsurf,inner \
@@ -495,7 +495,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 | `--host-cation` | `Ce` | Symbol of the host cation that becomes reduced. |
 | `--proxy-cation` | `La` | Symbol of the proxy species written in the output POSCARs to represent a reduced cation. |
 | `--anion` | `O` | Symbol of the anion. Vacancies are placed on anion sites. |
-| `--dopant` | none | One or more non-reducible substituent cations present in the slab (e.g. `Zr`). Never reduced; counted as cations in the radii calibration and the coordination check; their distances to vacancies and polarons are written to `config_info.txt`. Slabs only; read back in `--refine` / `--cluster`. See [Doped slabs](#doped-slabs---dopant). |
+| `--dopant` | none | One or more non-reducible substituent cations present in the structure (e.g. `Zr`). Never reduced; counted as cations in the radii calibration and the coordination check; their distances to vacancies and polarons are written to `config_info.txt`. Read back in `--refine` / `--cluster`, where the distance of each polaron to its nearest dopant is a descriptor block. Slabs and nanoparticles. See [Doped structures](#doped-structures---dopant). |
 | `--red-per-vac` | `2` | Number of reduced cations produced per vacancy. For CeO2 each O vacancy releases 2 electrons, so the default is 2. In `--refine` the default is the value recorded in the input `config_info.txt`. |
 
 ### Vacancy selection (general mode)
