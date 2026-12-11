@@ -13,6 +13,7 @@ The defaults target fluorite-type oxides such as CeO2 (one O vacancy releases tw
 [Requirements](#requirements) ·
 [Usage](#usage) ·
 [How it works](#how-it-works) ·
+[Doped slabs](#doped-slabs---dopant) ·
 [Nanoparticles](#nanoparticles---nanoparticle) ·
 [Output format](#output-format) ·
 [Arguments](#arguments) ·
@@ -252,6 +253,7 @@ All combinations of `nvac` anion sites from the eligible pool are generated and 
 - `--mode`: restricts to vacancies on the same face, on both faces simultaneously, or unrestricted.
 - `--min-vac-dist`: discards vacancy sets where any two vacancies are closer than this distance.
 - `--max-bonds-lost`: discards vacancy sets where any single host-cation site would lose more than N bonds to vacancies (i.e., is shared by more than N vacancies). This limits the local perturbation per cation.
+- `--min-bonds-lost`: the opposite constraint, keeps only vacancy sets where at least one host cation loses N or more bonds (is shared by N or more vacancies); e.g. `2` selects clustered vacancies that share a cation. It combines with `--max-bonds-lost` (min <= max) and is ignored with `--nvac 1`. With `--cluster-vac` it is enforced by rejecting finished draws, so the estimate of the admissible sets stays unbiased but very restrictive values need more `--vac-samples`.
 
 #### 5. Symmetry deduplication of vacancy sets
 
@@ -276,7 +278,7 @@ Each (vacancy set, reduced-cation placement) pair is mapped to its canonical lab
 
 The number of vacancy sets grows quickly with `--nvac`, and the scan of the combinations stops being possible. With `--cluster-vac M` the sets are not enumerated:
 
-1. Vacancy sets that pass `--min-vac-dist` and `--max-bonds-lost` are drawn at random (`--vac-samples`) by a sequential sampler, the vacancies being chosen one by one among the sites still allowed. Each draw carries the importance weight prod(allowed sites at each step) / n! / samples, so that the weights add up to an estimate of the number of admissible sets.
+1. Vacancy sets that pass `--min-vac-dist`, `--min-bonds-lost` and `--max-bonds-lost` are drawn at random (`--vac-samples`) by a sequential sampler, the vacancies being chosen one by one among the sites still allowed. Each draw carries the importance weight prod(allowed sites at each step) / n! / samples, so that the weights add up to an estimate of the number of admissible sets.
 2. The draws are replaced by their canonical image under the symmetry group and merged; the weight of a set is divided by its orbit size (|G| / |stabiliser|), so the total estimates the number of symmetry-unique admissible sets.
 3. Every set is described by features that do not depend on the order of the vacancies nor on the symmetry: number of vacancies in each anion class, histogram of vacancy-vacancy distances, histogram of the first-shell coordination of each vacancy, number of pairs sharing a host cation, number of host cations in the first and first+second shells, radius of gyration. The blocks have equal weight; PCA keeps 95 % of the variance.
 4. K-means (`M` clusters, weighted by the importance weights) groups them, and the sampled set nearest to each centroid is the representative of its cluster.
@@ -374,6 +376,21 @@ The sample is uniform within each stratum, not over the whole space, and it cove
 
 **Output** (`--out`, default `<cfg_dir>_clustered`): one `cfg_NNNNN/` per representative with a `POSCAR` (vacancies removed from the pristine slab, reduced cations substituted by the proxy) and a `config_info.txt` that records the cluster size and sample fraction, `summary.csv` (cluster size, `sample_frac_pct`, NN/NNN counts, per-layer counts, Coulomb proxy, reduced-cation atom indices base 0, labels), `representatives.xyz` (extxyz, reduced cations with tag 1), `samples.npz` (`samples`, `labels`, `reps`, `weights`, `cation_atom`) and `clusters.png`.
 
+## Doped slabs (`--dopant`)
+
+For a slab in which some host cations are replaced by a **non-reducible** cation (e.g. Zr in Zr-doped CeO2), pass its symbol with `--dopant Zr` (several symbols allowed). The POSCAR keeps the dopant atoms; TAPAS treats them as follows:
+
+- A dopant is **never reduced and never a polaron site**: the NN/NNN pools and the reduced-cation placements contain host cations only. `--max-bonds-lost` / `--min-bonds-lost` also count host-cation bonds only.
+- Dopants count as **cations** when the radii are auto-calibrated and in the `--host-coord` check, so the coordination of an anion site is the number of host plus dopant cations within `--r-nn`.
+- The dopant atoms are part of the structure whose space group deduplicates the configurations, so the symmetry operations of the doped slab are used (usually far fewer than for the pristine slab). Raise `--symprec` if the doped slab is relaxed.
+- `config_info.txt` lists the distance from every vacancy and every polaron to each dopant atom (`d(Zr1[idx=N])=...A`), and the composition line includes the dopant. The option is recorded in the provenance header (`# dopants=Zr`) and read back by `--refine` and `--cluster`.
+- Slabs only: it is refused with `--nanoparticle`.
+
+```bash
+python tapas.py POSCAR_ZrCeO2 --dopant Zr --nvac 2 --vac-layers surf,subsurf,inner \
+    --min-vac-dist 3.5 --min-bonds-lost 2 --symprec 0.01
+```
+
 ## Nanoparticles (`--nanoparticle`)
 
 The default geometry is a periodic slab with vacuum along z. With `--nanoparticle` the POSCAR is read as an **isolated particle in a box**, with vacuum in the three directions, and the pieces of the pipeline that assume a slab are replaced:
@@ -456,7 +473,7 @@ Human-readable record of the configuration, with:
 - `config_id`, source POSCAR path, number of vacancies, mode tag (`all`, `same_face`, `both_faces`, or `refinement_exhaustive`), pair type, and the canonical deduplication hash,
 - composition line in the written POSCAR,
 - per-vacancy entries with anion index, layer tag (general mode only), face assignment, host coordination count, and Cartesian coordinates,
-- per-reduced-cation entries with host-cation index in the original POSCAR, shell label (`NN` or `NNN`), Cartesian coordinates, and distances to every vacancy,
+- per-reduced-cation entries with host-cation index in the original POSCAR, shell label (`NN` or `NNN`), Cartesian coordinates, and distances to every vacancy (and to every dopant atom with `--dopant`),
 - per-vacancy NN and NNN pools (lists of host-cation indices),
 - proxy indices in the **written** POSCAR, verified by coordinate matching, in both base-0 and base-1 (VASP) convention,
 - post-DFT control checklist.
@@ -478,6 +495,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 | `--host-cation` | `Ce` | Symbol of the host cation that becomes reduced. |
 | `--proxy-cation` | `La` | Symbol of the proxy species written in the output POSCARs to represent a reduced cation. |
 | `--anion` | `O` | Symbol of the anion. Vacancies are placed on anion sites. |
+| `--dopant` | none | One or more non-reducible substituent cations present in the slab (e.g. `Zr`). Never reduced; counted as cations in the radii calibration and the coordination check; their distances to vacancies and polarons are written to `config_info.txt`. Slabs only; read back in `--refine` / `--cluster`. See [Doped slabs](#doped-slabs---dopant). |
 | `--red-per-vac` | `2` | Number of reduced cations produced per vacancy. For CeO2 each O vacancy releases 2 electrons, so the default is 2. In `--refine` the default is the value recorded in the input `config_info.txt`. |
 
 ### Vacancy selection (general mode)
@@ -491,6 +509,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 | `--cluster-vac` | `None` | Do not enumerate the vacancy sets: draw admissible ones at random (`--vac-samples`), cluster them and keep this many representatives, each with the estimated number of symmetry-unique sets it stands for (`vac_clusters.csv`). For many vacancies, where the enumeration is impossible. See [Representative vacancy sets](#representative-vacancy-sets---cluster-vac-m). |
 | `--vac-samples` | `100000` | With `--cluster-vac`: random admissible vacancy sets drawn before clustering. |
 | `--max-bonds-lost` | `None` | Maximum number of anion neighbors a single host-cation site may lose. A value of `1` means no host cation is shared by two or more vacancies. Disabled by default. |
+| `--min-bonds-lost` | `None` | Minimum number of anion neighbors that at least one host-cation site must lose: some cation must be shared by N or more vacancies. `2` keeps only vacancy sets with a cation shared by two vacancies. Must not exceed `--max-bonds-lost`; ignored with `--nvac 1`. Disabled by default. |
 
 ### Coordination shells and radii
 
@@ -572,7 +591,7 @@ TAPAS/
 │   ├── __init__.py                # public API re-exports
 │   ├── __main__.py                # python -m tapas
 │   ├── cli.py                     # arg parsing + dispatch, TapasError -> exit 1
-│   ├── common.py                  # TapasError, die, warn, stable_hash, VALID_LAYER_KEYS
+│   ├── common.py                  # TapasError, die, warn, get_dopants, stable_hash, VALID_LAYER_KEYS
 │   ├── geometry.py                # slab / nanoparticle centering, layer (slab)
 │   │                              # or depth (nanoparticle) detection, radii
 │   │                              # calibration, coordination check, NN/NNN

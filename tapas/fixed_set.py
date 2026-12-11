@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from ase.io import read
 
-from .common import die, warn
+from .common import die, warn, get_dopants
 from .geometry import validate_and_center
 from .io import parse_config_info, parse_config_provenance
 
@@ -68,6 +68,13 @@ def load_fixed_vacancy_set(args):
     elif getattr(args, "nanoparticle", False) and recorded_system != "nanoparticle":
         warn("--nanoparticle given, but config_info.txt does not record a nanoparticle run: "
              "its NN/NNN pools were built for a slab.")
+    recorded_dopants = prov.get("dopants", ())
+    if not get_dopants(args) and recorded_dopants:
+        args.dopant = list(recorded_dopants)
+        print(f"  dopants = {', '.join(recorded_dopants)} (from config_info.txt)")
+    elif get_dopants(args) and set(get_dopants(args)) != set(recorded_dopants):
+        warn(f"--dopant {' '.join(get_dopants(args))} differs from the dopants recorded in "
+             f"config_info.txt ({', '.join(recorded_dopants) or 'none'}).")
     if args.r_nn is not None or args.r_nnn is not None:
         warn("--r-nn/--r-nnn are ignored with --refine: the NN/NNN pools come from config_info.txt")
 
@@ -81,7 +88,8 @@ def load_fixed_vacancy_set(args):
     atoms = read(poscar_path)
     nano = getattr(args, "nanoparticle", False)
     atoms, vacuum = validate_and_center(atoms, args.host_cation, args.proxy_cation,
-                                        args.anion, strict=False, nanoparticle=nano)
+                                        args.anion, strict=False, nanoparticle=nano,
+                                        dopants=get_dopants(args))
     print(f"  {'Nanoparticle' if nano else 'Slab'}: {atoms.get_chemical_formula()}  |  "
           f"{'smallest vacuum gap' if nano else 'vacuum'}: {vacuum:.2f} A")
     print(f"  Fixed vacancies ({n_vac}): {args.anion} indices {vac_indices}")

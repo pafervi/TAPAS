@@ -27,6 +27,11 @@ def warn(msg):
     print(f"  [WARNING] {msg}")
 
 
+def get_dopants(args):
+    """Dopant species given with --dopant (or recorded in a config_info.txt), as a tuple."""
+    return tuple(getattr(args, "dopant", None) or ())
+
+
 def stable_hash(obj):
     """Deterministic 16-hex-char sha1 of repr(obj).
 

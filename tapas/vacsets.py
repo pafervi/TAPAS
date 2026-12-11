@@ -1,7 +1,7 @@
 """Representative vacancy sets (general mode, `--cluster-vac M`).
 
 Enumerating every vacancy set is only possible for a few vacancies. Here the sets
-that pass the filters (--min-vac-dist, --max-bonds-lost) are drawn at random with a
+that pass the filters (--min-vac-dist, --min/--max-bonds-lost) are drawn at random with a
 sequential importance sampler, merged under the symmetry group, described by a
 permutation- and symmetry-invariant descriptor, clustered with K-means, and the
 set nearest to each centroid is kept as the representative of its cluster, with
@@ -27,7 +27,8 @@ REF_DOO = 2.7
 VV_EDGES = np.array([3.5, 4.5, 5.5, 6.5, 8.0, 10.0, 13.0])
 
 
-def sample_vacancy_sets(Dm, nn_mat, n, min_vac_dist, max_bonds_lost, nsamples, rng):
+def sample_vacancy_sets(Dm, nn_mat, n, min_vac_dist, max_bonds_lost, nsamples, rng,
+                        min_bonds_lost=None):
     """Draw random admissible vacancy sets.
 
     Dm : (A, A) distances between the eligible anion sites
@@ -35,6 +36,10 @@ def sample_vacancy_sets(Dm, nn_mat, n, min_vac_dist, max_bonds_lost, nsamples, r
     Returns (rows, weights): rows (m, n) sorted indices into the eligible sites
     (with repeats), weights (m,) = estimated number of sets each draw stands for
     (the weights of all draws add up to the estimate of the number of admissible sets).
+
+    `min_bonds_lost` is a property of the whole set (some cation must be in the first
+    shell of >= that many vacancies), so it cannot be enforced while choosing the
+    vacancies one by one: finished draws that fail it get weight 0 (rejection).
     """
     A, N = nn_mat.shape
     close = (Dm < min_vac_dist) if min_vac_dist > 0 else np.zeros((A, A), bool)
@@ -61,6 +66,8 @@ def sample_vacancy_sets(Dm, nn_mat, n, min_vac_dist, max_bonds_lost, nsamples, r
             blocked |= close[v]
             blocked[v] = True
             lost += nn_i[v]
+        if wt > 0.0 and min_bonds_lost is not None and lost.max() < min_bonds_lost:
+            wt = 0.0
         if wt > 0.0:
             rows[m] = sorted(chosen)
             wts[m] = wt / norm
@@ -112,7 +119,8 @@ def vacancy_descriptor(R, Dm, nn_mat, shell_mat, tag_id, n_tags, pos, doo):
 
 
 def cluster_vacancy_sets(allowed, Dm, nn_mat, shell_mat, tag_id, n_tags, pos, doo, n, k,
-                         min_vac_dist, max_bonds_lost, nsamples, perms, seed, log=print):
+                         min_vac_dist, max_bonds_lost, nsamples, perms, seed, log=print,
+                         min_bonds_lost=None):
     """Pick `k` representative vacancy sets (see the module docstring).
 
     allowed : atom index of every eligible anion site (row order of Dm, nn_mat, ...)
@@ -129,9 +137,11 @@ def cluster_vacancy_sets(allowed, Dm, nn_mat, shell_mat, tag_id, n_tags, pos, do
 
     rng = np.random.default_rng(seed)
     allowed = np.asarray(allowed)
-    rows, wts = sample_vacancy_sets(Dm, nn_mat, n, min_vac_dist, max_bonds_lost, nsamples, rng)
+    rows, wts = sample_vacancy_sets(Dm, nn_mat, n, min_vac_dist, max_bonds_lost, nsamples, rng,
+                                    min_bonds_lost)
     if len(rows) == 0:
-        die("No admissible vacancy set found by the sampler: check --min-vac-dist / --max-bonds-lost")
+        die("No admissible vacancy set found by the sampler: check --min-vac-dist / "
+            "--min-bonds-lost / --max-bonds-lost")
     ng = len(perms) if perms is not None else 1
     atoms_sets = allowed[rows]
     if perms is not None and ng > 1:

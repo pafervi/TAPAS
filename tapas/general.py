@@ -30,7 +30,7 @@ import numpy as np
 from ase.io import read
 from ase.geometry import get_distances
 
-from .common import die, warn, stable_hash, VALID_LAYER_KEYS
+from .common import die, warn, stable_hash, get_dopants, VALID_LAYER_KEYS
 from .geometry import (
     validate_and_center,
     suggest_radii,
@@ -72,8 +72,10 @@ def run_general(args):
                  "host-anion coordination)")
 
     atoms = read(args.poscar)
+    dopants = get_dopants(args)
     atoms, vacuum = validate_and_center(atoms, args.host_cation, args.proxy_cation,
-                                        args.anion, strict=True, nanoparticle=nano)
+                                        args.anion, strict=True, nanoparticle=nano,
+                                        dopants=dopants)
 
     n_host = sum(1 for a in atoms if a.symbol == args.host_cation)
     n_anion = sum(1 for a in atoms if a.symbol == args.anion)
@@ -81,10 +83,14 @@ def run_general(args):
         print(f" Nanoparticle: {args.host_cation}{n_host}{args.anion}{n_anion}  |  "
               f"smallest vacuum gap: {vacuum:.2f} A (non-periodic)")
     else:
-        print(f" Slab: {args.host_cation}{n_host}{args.anion}{n_anion}  |  "
+        n_dop = "".join(f"{d}{sum(1 for a in atoms if a.symbol == d)}" for d in dopants)
+        print(f" Slab: {args.host_cation}{n_host}{n_dop}{args.anion}{n_anion}  |  "
               f"detected vacuum: {vacuum:.2f} A")
+        if dopants:
+            print(f"  Dopants: {', '.join(dopants)} (not reducible: never polaron sites; "
+                  "counted as cations in the radii calibration and coordination check)")
 
-    r1, r2 = suggest_radii(atoms, args.host_cation, args.anion)
+    r1, r2 = suggest_radii(atoms, args.host_cation, args.anion, dopants)
     r_nn = args.r_nn if args.r_nn is not None else r1
     r_nnn = args.r_nnn if args.r_nnn is not None else r2
     if r_nn >= r_nnn:
@@ -106,7 +112,8 @@ def run_general(args):
 
     if args.host_coord is not None:
         coordination_check(atoms, allowed, r_nn, args.host_cation,
-                           allowed_coord=set(args.host_coord), force=args.force)
+                           allowed_coord=set(args.host_coord), force=args.force,
+                           dopants=dopants)
     else:
         print("  Coordination check skipped (--host-coord not set).")
 
@@ -144,7 +151,8 @@ def run_general(args):
     if need_dist or cluster_vac:
         pos_a = atoms.positions[allowed]
         _, Dm = get_distances(pos_a, pos_a, cell=atoms.cell, pbc=atoms.pbc)
-    need_bonds = args.max_bonds_lost is not None and args.nvac > 1
+    min_lost = getattr(args, "min_bonds_lost", None)
+    need_bonds = (args.max_bonds_lost is not None or min_lost is not None) and args.nvac > 1
     P = np.asarray(perms, dtype=np.int64) if perms else None
 
     # 2. Stream the candidate vacancy sets: physical filters, then exact
@@ -188,12 +196,14 @@ def run_general(args):
                 for ce in shell_cache[v][0]:
                     n_lost = lost_count.get(ce, 0) + 1
                     lost_count[ce] = n_lost
-                    if n_lost > args.max_bonds_lost:
+                    if args.max_bonds_lost is not None and n_lost > args.max_bonds_lost:
                         bad = True
                         break
                 if bad:
                     break
             if bad:
+                continue
+            if min_lost is not None and max(lost_count.values(), default=0) < min_lost:
                 continue
 
         n_filtered += 1
@@ -230,7 +240,8 @@ def run_general(args):
         vac_clusters = cluster_vacancy_sets(
             allowed, Dm, nn_mat, shell_mat, tag_id, len(tag_names), atoms.positions[allowed], doo,
             args.nvac, cluster_vac, args.min_vac_dist if need_dist else 0.0,
-            args.max_bonds_lost if need_bonds else None, args.vac_samples, perms, args.seed)
+            args.max_bonds_lost if need_bonds else None, args.vac_samples, perms, args.seed,
+            min_bonds_lost=min_lost if need_bonds else None)
         vac_combos = [tuple(int(x) for x in r) for r in vac_clusters["reps"]]
         n_filtered = len(vac_combos)
     else:
@@ -395,7 +406,7 @@ def run_general(args):
                     cfg_dir = os.path.join(out_dir, name)
                     proxy_written, counts, cons = write_config(
                         atoms, combo, red, cfg_dir,
-                        args.host_cation, args.proxy_cation, args.anion
+                        args.host_cation, args.proxy_cation, args.anion, dopants
                     )
                     write_config_info(
                         os.path.join(cfg_dir, "config_info.txt"),
@@ -407,7 +418,7 @@ def run_general(args):
                         vac_combo=combo, info_layers=info, face_fn=face,
                         red_sites=red, red_labels=labels,
                         shell_pools=shell_map, proxy_written=proxy_written,
-                        constraints=cons,
+                        constraints=cons, dopants=dopants,
                     )
 
                 emit(

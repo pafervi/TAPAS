@@ -20,7 +20,7 @@ import ase
 from ase.io import read, write
 from ase.geometry import get_distances
 
-from .common import die
+from .common import die, get_dopants
 from .symmetry import spglib_version
 
 
@@ -37,6 +37,9 @@ def provenance_header(args, dedup, n_symops, before=(), after=()):
     `red_per_vac=` back from here.
     """
     system = ["# system=nanoparticle"] if getattr(args, "nanoparticle", False) else []
+    dop = get_dopants(args)
+    if dop:
+        system.append(f"# dopants={','.join(dop)}")
     return ([f"# generated: {datetime.datetime.now().isoformat(timespec='seconds')}",
              f"# command: {' '.join(sys.argv)}",
              f"# ase={ase.__version__} spglib={spglib_version()}"]
@@ -65,7 +68,7 @@ def write_config_vacancy_only(atoms, combo, cfg_dir, anion):
         die(f"Incorrect composition in {poscar}")
 
 
-def write_config(atoms, combo, red, cfg_dir, host, proxy, anion):
+def write_config(atoms, combo, red, cfg_dir, host, proxy, anion, dopants=()):
     """Write POSCAR with vacancies removed and reduced cations substituted as
     proxy. Verifies composition and proxy indices by coordinate round-trip
     (ASE sorts on write and would otherwise mis-label the proxy sites).
@@ -75,7 +78,7 @@ def write_config(atoms, combo, red, cfg_dir, host, proxy, anion):
     proxy_written : list[int]
         Indices of the proxy atoms in the WRITTEN POSCAR (base 0).
     counts : dict
-        Element counts in the written file (host, proxy, anion).
+        Element counts in the written file (host, proxy, anion, and any dopants).
     (n_con_in, n_con_out) : tuple[int, int]
         Number of selective-dynamics constrained atoms before/after writing.
     """
@@ -92,9 +95,10 @@ def write_config(atoms, combo, red, cfg_dir, host, proxy, anion):
     chk = read(poscar)
     n_host_exp = sum(1 for a in atoms if a.symbol == host) - len(red)
     n_anion_exp = sum(1 for a in atoms if a.symbol == anion) - len(combo)
-    counts = {s: chk.get_chemical_symbols().count(s) for s in (host, proxy, anion)}
+    counts = {s: chk.get_chemical_symbols().count(s) for s in (host, proxy, anion, *dopants)}
     if (counts[proxy] != len(red) or counts[host] != n_host_exp
-            or counts[anion] != n_anion_exp):
+            or counts[anion] != n_anion_exp
+            or any(counts[d] != atoms.get_chemical_symbols().count(d) for d in dopants)):
         die(f"Incorrect composition in {poscar}: {counts}; "
             f"expected {host}={n_host_exp} {proxy}={len(red)} {anion}={n_anion_exp}")
 
@@ -118,12 +122,22 @@ def write_config(atoms, combo, red, cfg_dir, host, proxy, anion):
 def write_config_info(path, atoms, provenance, name, source_poscar, nvac,
                       mode_tag, pair_type, dedup_hash, counts, host, proxy, anion,
                       vac_combo, info_layers, face_fn, red_sites, red_labels,
-                      shell_pools, proxy_written, constraints=None):
+                      shell_pools, proxy_written, constraints=None, dopants=()):
     """Write a config_info.txt in the format consumed by `parse_config_info`
     and the downstream pipeline. All atom indices are 0-based on the ORIGINAL
     centered POSCAR; proxy indices in the WRITTEN POSCAR are reported both in
     base 0 and base 1 (VASP) convention."""
     pos = atoms.positions
+    dop_sites = []
+    for sym in dopants:
+        for k, i in enumerate(j for j, a in enumerate(atoms) if a.symbol == sym):
+            dop_sites.append((sym, k, i))
+
+    def dop_dist(site):
+        """' d(Zr1[idx=N])=x.xxxA ...' distances from atom `site` to every dopant atom."""
+        return "".join(f" d({sym}{k + 1}[idx={i}])={float(atoms.get_distance(site, i, mic=True)):.3f}A"
+                       for sym, k, i in dop_sites)
+
     lines = ["# === CONFIG INFO (control) ==="] + provenance + [""]
     lines += [
         f"config_id        : {name}",
@@ -131,7 +145,8 @@ def write_config_info(path, atoms, provenance, name, source_poscar, nvac,
         f"n_vacancies      : {nvac}",
         f"mode             : {mode_tag}  |  pair_type: {pair_type}",
         f"dedup_label_hash : {dedup_hash}",
-        f"POSCAR composition: {host}={counts[host]} {proxy}={counts[proxy]} {anion}={counts[anion]}",
+        f"POSCAR composition: {host}={counts[host]} {proxy}={counts[proxy]} {anion}={counts[anion]}"
+        + "".join(f" {d}={counts[d]}" for d in dopants),
     ]
     if constraints is not None and (constraints[0] or constraints[1]):
         lines.append(f"constraints      : in={constraints[0]} out={constraints[1]} fixed atoms")
@@ -146,10 +161,10 @@ def write_config_info(path, atoms, provenance, name, source_poscar, nvac,
             nn_v = sorted(shell_pools[v][0]) if shell_pools and v in shell_pools else []
             lines.append(
                 f"  vac {anion} idx={v:4d}  layer={li}  tag={tag}  face={face_s}  "
-                f"coord_NN={len(nn_v)}  xyz=({x:8.4f},{y:8.4f},{z:8.4f})"
+                f"coord_NN={len(nn_v)}  xyz=({x:8.4f},{y:8.4f},{z:8.4f})" + dop_dist(v)
             )
         else:
-            lines.append(f"  vac {anion} idx={v:4d}  xyz=({x:8.4f},{y:8.4f},{z:8.4f})")
+            lines.append(f"  vac {anion} idx={v:4d}  xyz=({x:8.4f},{y:8.4f},{z:8.4f})" + dop_dist(v))
 
     lines += ["", f"# {host}3+ (= {proxy} in the generated POSCAR)"]
     for c, lbl in zip(red_sites, red_labels):
@@ -159,7 +174,7 @@ def write_config_info(path, atoms, provenance, name, source_poscar, nvac,
         )
         lines.append(
             f"  {host}3+ orig_idx={c:4d}  shell={lbl:4s}  "
-            f"xyz=({x:8.4f},{y:8.4f},{z:8.4f})  {dstr}"
+            f"xyz=({x:8.4f},{y:8.4f},{z:8.4f})  {dstr}" + dop_dist(c)
         )
 
     if shell_pools:
@@ -233,7 +248,8 @@ def parse_config_provenance(path):
 
     Returns a dict with whichever of these keys are present: `symprec`,
     `n_symops`, `r_nn`, `r_nnn`, `red_per_vac`, `system` ("nanoparticle" when the
-    run used --nanoparticle; absent for slabs). `red_per_vac` falls back to
+    run used --nanoparticle; absent for slabs), `dopants` (tuple of species, when the
+    run used --dopant). `red_per_vac` falls back to
     (number of reduced cations) / (number of vacancies) for files written
     before it was recorded in the header.
     """
@@ -251,6 +267,9 @@ def parse_config_provenance(path):
     m = re.search(r"#\s*system=(\w+)", text)
     if m:
         out["system"] = m.group(1)
+    m = re.search(r"#\s*dopants=([\w,]+)", text)
+    if m:
+        out["dopants"] = tuple(m.group(1).split(","))
     m = re.search(r"red_per_vac=(\d+)", text)
     if m:
         out["red_per_vac"] = int(m.group(1))

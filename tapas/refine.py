@@ -15,7 +15,7 @@ import time
 import numpy as np
 from ase.geometry import get_distances
 
-from .common import die, warn, stable_hash
+from .common import die, warn, stable_hash, get_dopants
 from .fixed_set import load_fixed_vacancy_set
 from .symmetry import symmetry_permutations, canonical_label
 from .io import write_config, write_config_info, provenance_header
@@ -330,7 +330,7 @@ def run_refine(args):
             cfg_dir = os.path.join(out_dir, name)
             proxy_written, counts, cons = write_config(
                 atoms, list(vac_combo), list(red), cfg_dir,
-                args.host_cation, args.proxy_cation, args.anion,
+                args.host_cation, args.proxy_cation, args.anion, get_dopants(args),
             )
             write_config_info(
                 os.path.join(cfg_dir, "config_info.txt"),
@@ -342,7 +342,7 @@ def run_refine(args):
                 vac_combo=vac_combo, info_layers=None, face_fn=None,
                 red_sites=red, red_labels=labels,
                 shell_pools=shell_pools, proxy_written=proxy_written,
-                constraints=cons,
+                constraints=cons, dopants=get_dopants(args),
             )
 
         summary_rows.append(
