@@ -523,6 +523,107 @@ def test_nanoparticle_refine_and_cluster_read_the_option_back(np_poscar, tmp_pat
     assert "# system=nanoparticle" in rep
 
 
+def bulk_fluorite(n=2):
+    """n x n x n supercell of CeO2 (fluorite) as a periodic bulk crystal, Ce first, then O."""
+    from ase import Atoms
+    a = 5.41
+    ce = [(0, 0, 0), (0, .5, .5), (.5, 0, .5), (.5, .5, 0)]
+    o = [(x, y, z) for x in (.25, .75) for y in (.25, .75) for z in (.25, .75)]
+    cell = Atoms(["Ce"] * 4 + ["O"] * 8, scaled_positions=ce + o, cell=[a] * 3, pbc=True)
+    return cell.repeat((n, n, n))
+
+
+@pytest.fixture(scope="module")
+def bulk_poscar(tmp_path_factory):
+    from ase.io import write
+    d = tmp_path_factory.mktemp("bulk")
+    at = bulk_fluorite(2)
+    order = np.argsort([a.symbol != "Ce" for a in at], kind="stable")
+    write(d / "POSCAR_BULK", at[order], format="vasp", direct=True)
+    return d
+
+
+def test_bulk_is_returned_periodic_and_unchanged():
+    at = bulk_fluorite(2)
+    out, vac = validate_and_center(at, "Ce", "La", "O", bulk=True)
+    assert vac == 0.0 and out.pbc.all() and np.allclose(out.positions, at.positions)
+
+
+def test_bulk_tags_every_anion_as_bulk():
+    from tapas.geometry import classify_anion_bulk
+    info, layers = classify_anion_bulk(bulk_fluorite(1), "O")
+    assert len(layers) == 1 and len(layers[0]) == 8
+    assert {t for _, t in info.values()} == {"bulk"}
+    assert layer_tag_allowed("bulk", ["surf"]) and layer_tag_allowed("bulk", ["inner"])
+
+
+def test_bulk_general_mode_uses_the_space_group(bulk_poscar):
+    flags = ["enumerate", "POSCAR_BULK", "--bulk", "--nvac", "1", "--dry-run"]
+    status, out = run_cli(flags, bulk_poscar)
+    assert status == 0 and "Bulk: Ce32O64" in out
+    m = re.search(r"Vacancy sets after symmetry dedup: (\d+) \(from (\d+)\)", out)
+    assert int(m.group(1)) == 1 and int(m.group(2)) == 64          # one O site in fluorite
+    # slab-only options are ignored with a warning
+    status, out2 = run_cli(flags + ["--mode", "both_faces"], bulk_poscar)
+    assert status == 0 and "ignored with --bulk" in out2 and n_unique(out2) == n_unique(out)
+    # a slab POSCAR is not a bulk crystal: the vacuum gap is reported
+    status, out3 = run_cli(["enumerate", str(EX01 / "POSCAR_CeO2_110_demo"), "--bulk", "--nvac", "1",
+                            "--dry-run"], bulk_poscar)
+    assert status == 0 and "looks like a slab or a particle" in out3
+
+
+def test_bulk_rejects_nanoparticle_together(bulk_poscar):
+    status, out = run_cli(["enumerate", "POSCAR_BULK", "--bulk", "--nanoparticle", "--dry-run"],
+                          bulk_poscar)
+    assert status == 1 and "exclude each other" in out
+
+
+def test_fixed_vac_sets_are_empty_in_every_configuration(bulk_poscar, tmp_path):
+    from ase.io import read as aread
+    # two fixed O sites (the last two O atoms of the POSCAR) plus one enumerated vacancy
+    fixed = ["62", "63"]
+    flags = ["enumerate", "POSCAR_BULK", "--bulk", "--fixed-vac", *fixed, "--nvac", "1",
+             "--max-red-combos", "3", "--out", str(tmp_path / "gen")]
+    status, out = run_cli(flags, bulk_poscar)
+    assert status == 0 and "Fixed vacancies: 2 O sites" in out
+    cfgs = sorted((tmp_path / "gen").glob("cfg_*"))
+    assert cfgs
+    for cfg in cfgs:
+        info = (cfg / "config_info.txt").read_text()
+        assert "n_vacancies      : 3" in info and "# fixed_vac=62,63" in info
+        idx = [int(m) for m in re.findall(r"vac O idx=\s*(\d+)", info)]
+        assert 62 in idx and 63 in idx and len(idx) == 3
+        at = aread(cfg / "POSCAR")
+        assert len(at) == 96 - 3                                   # 3 O removed
+        assert sum(1 for a in at if a.symbol == "La") == 6        # 2 per vacancy
+    # --nvac 0 keeps only the fixed set; without --fixed-vac it is an error
+    status, out = run_cli(["enumerate", "POSCAR_BULK", "--bulk", "--fixed-vac", *fixed, "--nvac", "0",
+                           "--max-red-combos", "2", "--dry-run"], bulk_poscar)
+    assert status == 0 and "Vacancy sets after symmetry dedup: 1" in out
+    status, out = run_cli(["enumerate", "POSCAR_BULK", "--bulk", "--nvac", "0", "--dry-run"], bulk_poscar)
+    assert status == 1 and "--nvac must be >= 1" in out
+    status, out = run_cli(["enumerate", "POSCAR_BULK", "--bulk", "--fixed-vac", "0", "--nvac", "1",
+                           "--dry-run"], bulk_poscar)
+    assert status == 1 and "is not an O atom" in out
+
+
+def test_bulk_refine_and_cluster_read_the_option_back(bulk_poscar, tmp_path):
+    flags = ["enumerate", "POSCAR_BULK", "--bulk", "--fixed-vac", "63", "--nvac", "0",
+             "--max-red-combos", "2", "--out", str(tmp_path / "gen")]
+    status, out = run_cli(flags, bulk_poscar)
+    assert status == 0
+    cfg = sorted((tmp_path / "gen").glob("cfg_*"))[0]
+    info = (cfg / "config_info.txt").read_text()
+    assert "# system=bulk" in info and "mode             : bulk" in info
+    status, out = run_cli(["refine", str(cfg), "--balanced", "--dry-run"], bulk_poscar)
+    assert status == 0 and "system = bulk (from config_info.txt)" in out and "Bulk: Ce32O64" in out
+    assert n_unique(out) >= 1
+    status, out = run_cli(["cluster", str(cfg), "-k", "2", "--no-r2-diagnostic", "--holdout", "0",
+                           "--out", str(tmp_path / "cl")], bulk_poscar)
+    assert status == 0 and len(list((tmp_path / "cl").glob("cfg_*"))) == 2
+    assert "# system=bulk" in (tmp_path / "cl" / "cfg_00000" / "config_info.txt").read_text()
+
+
 def test_cluster_vac_estimates_the_number_of_vacancy_sets(np_poscar, tmp_path):
     """--cluster-vac: the importance-sampling estimate of the admissible symmetry-unique
     vacancy sets agrees with the exact enumeration, and exactly M representatives

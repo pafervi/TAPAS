@@ -8,6 +8,12 @@ the pristine slab space group; reduced-cation distributions are
 deduplicated with the same canonical label applied to the full
 (vacancy, reduced) config.
 
+With --bulk the structure is a fully periodic crystal (no vacuum): there are no faces
+or layers, every anion site is tagged "bulk" and distances use the minimum image in the
+three directions. With --fixed-vac some anion sites are empty in every configuration
+(a sub-stoichiometric phase with its anion sublattice completed in the POSCAR) and the
+--nvac vacancies are enumerated on top of them.
+
 With --nanoparticle the structure is an isolated particle in a box instead of a
 slab: it is centred and treated without periodic boundaries, the anion sites are
 tagged by their depth below the surface (surf / subsurf / inner_N, from the
@@ -47,6 +53,8 @@ from .geometry import (
     suggest_radii,
     classify_anion_layers,
     classify_anion_depth,
+    classify_anion_bulk,
+    cell_heights,
     layer_tag_allowed,
     coordination_check,
     shells_for_vacancy,
@@ -64,6 +72,8 @@ class System:
     atoms: object
     vacuum: float
     nano: bool
+    bulk: bool
+    fixed: tuple               # anion sites empty in every configuration (--fixed-vac)
     mode: str                  # face constraint actually used ("all" for a nanoparticle)
     dopants: tuple
     r_nn: float
@@ -83,6 +93,8 @@ class System:
         """Face of an anion site: top / bottom / mid of the slab, or "np" for a particle."""
         if self.nano:
             return "np"
+        if self.bulk:
+            return "bulk"
         dz = self.atoms.positions[idx, 2] - self.zmid
         return "top" if dz > self.band else ("bottom" if dz < -self.band else "mid")
 
@@ -100,7 +112,15 @@ def _load_system(args):
         die(f"Unrecognized --vac-layers keys: {bad_keys}. Valid: {sorted(VALID_LAYER_KEYS)}")
 
     nano = bool(getattr(args, "nanoparticle", False))
+    bulk = bool(getattr(args, "bulk", False))
     mode = args.mode
+    if bulk:
+        if mode != "all":
+            warn(f"--mode {mode} refers to the top/bottom faces of a slab and is ignored "
+                 "with --bulk (all sites are eligible)")
+            mode = "all"
+        if args.layer_tol is not None:
+            warn("--layer-tol is ignored with --bulk (there are no layers)")
     if nano:
         if mode != "all":
             warn(f"--mode {mode} refers to the top/bottom faces of a slab and is ignored "
@@ -114,7 +134,7 @@ def _load_system(args):
     dopants = get_dopants(args)
     atoms, vacuum = validate_and_center(atoms, args.host_cation, args.proxy_cation,
                                         args.anion, strict=True, nanoparticle=nano,
-                                        dopants=dopants)
+                                        dopants=dopants, bulk=bulk)
 
     n_host = sum(1 for a in atoms if a.symbol == args.host_cation)
     n_anion = sum(1 for a in atoms if a.symbol == args.anion)
@@ -122,6 +142,9 @@ def _load_system(args):
     if nano:
         print(f" Nanoparticle: {args.host_cation}{n_host}{n_dop}{args.anion}{n_anion}  |  "
               f"smallest vacuum gap: {vacuum:.2f} A (non-periodic)")
+    elif bulk:
+        print(f" Bulk: {args.host_cation}{n_host}{n_dop}{args.anion}{n_anion}  |  periodic in "
+              "the three directions")
     else:
         print(f" Slab: {args.host_cation}{n_host}{n_dop}{args.anion}{n_anion}  |  "
               f"detected vacuum: {vacuum:.2f} A")
@@ -138,19 +161,35 @@ def _load_system(args):
                  else f"user-set; suggested from the slab: {r1}/{r2}")
     print(f" Radii: r_nn={r_nn} A, r_nnn={r_nnn} A ({radii_src})")
 
-    if nano:
+    if bulk:
+        small = [f"{'abc'[i]} = {h:.2f}" for i, h in enumerate(cell_heights(atoms)) if h < 2 * r_nnn]
+        if small:
+            warn(f"cell heights below 2 x r_nnn ({2 * r_nnn:.2f} A): {', '.join(small)} A. A shell "
+                 "can reach the same atom through two periodic images and the pools count it "
+                 "once; use a supercell")
+        info, layers = classify_anion_bulk(atoms, args.anion)
+        print(f"  Anion sites: {len(layers[0])} (bulk, all eligible)")
+    elif nano:
         info, layers = classify_anion_depth(atoms, args.host_cation, args.anion, r_nn, dopants)
         print("  Anion depth classes: "
               + ", ".join(f"{(info[l[0]][1])}={len(l)}" for l in layers))
     else:
         info, layers = classify_anion_layers(atoms, args.anion, args.layer_tol)
 
-    allowed = sorted(idx for idx, (li, tag) in info.items() if layer_tag_allowed(tag, keys))
-    if not allowed:
+    fixed = tuple(sorted(int(i) for i in (getattr(args, "fixed_vac", None) or ())))
+    for i in fixed:
+        if i not in info:
+            die(f"--fixed-vac {i} is not an {args.anion} atom of the input structure")
+    allowed = sorted(idx for idx, (li, tag) in info.items()
+                     if layer_tag_allowed(tag, keys) and idx not in fixed)
+    if fixed:
+        print(f"  Fixed vacancies: {len(fixed)} {args.anion} sites {list(fixed)} (empty in every "
+              f"configuration); --nvac {args.nvac} more enumerated among {len(allowed)} sites")
+    if not allowed and args.nvac > 0:
         die("No eligible anion site with those --vac-layers")
 
     if args.host_coord is not None:
-        coordination_check(atoms, allowed, r_nn, args.host_cation,
+        coordination_check(atoms, sorted(allowed + list(fixed)), r_nn, args.host_cation,
                            allowed_coord=set(args.host_coord), force=args.force,
                            dopants=dopants)
     else:
@@ -172,15 +211,16 @@ def _load_system(args):
             print("  (point group of the particle, found in its own frame, independent of the box axes)")
 
     system = System(
-        atoms=atoms, vacuum=vacuum, nano=nano, mode=mode, dopants=dopants,
+        atoms=atoms, vacuum=vacuum, nano=nano, bulk=bulk, fixed=fixed, mode=mode, dopants=dopants,
         r_nn=r_nn, r_nnn=r_nnn, info=info, allowed=allowed, perms=perms,
         P=np.asarray(perms, dtype=np.int64) if perms else None,
         dedup_method=dedup_method, n_symops=n_symops,
         zmid=(z.max() + z.min()) / 2.0, band=args.face_band)
     # per-site tables: faces and NN/NNN shells of every eligible site
-    system.face_of = {v: system.face(v) for v in allowed}
+    sites = sorted(allowed + list(fixed))
+    system.face_of = {v: system.face(v) for v in sites}
     system.shell_cache = {v: shells_for_vacancy(atoms, v, r_nn, r_nnn, args.host_cation)
-                          for v in allowed}
+                          for v in sites}
     return system
 
 
@@ -188,10 +228,11 @@ def _load_system(args):
 # 2. Vacancy sets
 # ---------------------------------------------------------------------------
 
-def _bonds_lost_filter(args):
+def _bonds_lost_filter(args, n_total=None):
     """(needed, min_bonds_lost): the --min/--max-bonds-lost filters act on sets of >= 2 vacancies."""
     min_lost = getattr(args, "min_bonds_lost", None)
-    need = (args.max_bonds_lost is not None or min_lost is not None) and args.nvac > 1
+    n_total = args.nvac if n_total is None else n_total
+    need = (args.max_bonds_lost is not None or min_lost is not None) and n_total > 1
     return need, min_lost
 
 
@@ -200,12 +241,15 @@ def _select_vacancy_sets(args, system):
     the survivors (the first occurrence is kept). Returns the list of vacancy sets."""
     atoms, allowed, shell_cache, face_of = system.atoms, system.allowed, system.shell_cache, system.face_of
     perms_arr, mode = system.P, system.mode
-    row_of = {v: k for k, v in enumerate(allowed)}
-    need_dist = args.min_vac_dist > 0 and args.nvac > 1
+    fixed = system.fixed
+    n_total = args.nvac + len(fixed)
+    sites = sorted(list(allowed) + list(fixed))
+    row_of = {v: k for k, v in enumerate(sites)}
+    need_dist = args.min_vac_dist > 0 and n_total > 1
     if need_dist:
-        pos_a = atoms.positions[allowed]
+        pos_a = atoms.positions[sites]
         _, Dm = get_distances(pos_a, pos_a, cell=atoms.cell, pbc=atoms.pbc)
-    need_bonds, min_lost = _bonds_lost_filter(args)
+    need_bonds, min_lost = _bonds_lost_filter(args, n_total)
 
     vac_combos, seen_vac = [], set()
     n_filtered = 0
@@ -214,7 +258,8 @@ def _select_vacancy_sets(args, system):
     report_scan = max(10000, total_scan // 100)
     t_scan = time.time()
     scan_progress = Progress()
-    for combo in itertools.combinations(allowed, args.nvac):
+    for extra in itertools.combinations(allowed, args.nvac):
+        combo = tuple(sorted(fixed + extra))      # the whole vacancy set, fixed sites included
         n_scanned += 1
         if n_scanned % report_scan == 0:
             el = time.time() - t_scan
@@ -279,6 +324,8 @@ def _cluster_vacancy_sets(args, system):
     and keep one representative per cluster. Returns (vac_combos, vac_clusters)."""
     atoms, allowed, shell_cache, info = system.atoms, system.allowed, system.shell_cache, system.info
     cluster_vac = args.cluster_vac
+    if system.fixed:
+        die("--cluster-vac cannot be combined with --fixed-vac")
     pos_a = atoms.positions[allowed]
     _, Dm = get_distances(pos_a, pos_a, cell=atoms.cell, pbc=atoms.pbc)
     need_dist = args.min_vac_dist > 0 and args.nvac > 1
@@ -365,7 +412,7 @@ def _sample_reduced_cations(args, system, combo, n_red):
     nnn_pool = sorted(union_nnn)
 
     strata = [(n_nn, n_red - n_nn)
-              for n_nn in strata_for(len(nn_pool), len(nnn_pool), n_red, args.nvac, args.red_shell)]
+              for n_nn in strata_for(len(nn_pool), len(nnn_pool), n_red, len(combo), args.red_shell)]
     if not strata:
         return "strata", [], union_nn, shell_map
     per_stratum = max(1, args.max_red_combos // len(strata))
@@ -391,8 +438,8 @@ def _write_candidate(args, system, provenance, out_dir, name, combo, red, labels
     write_config_info(
         os.path.join(cfg_dir, "config_info.txt"),
         system.atoms, provenance, name,
-        os.path.abspath(args.poscar), args.nvac,
-        mode_tag="nanoparticle" if system.nano else system.mode, pair_type=pair, dedup_hash=h,
+        os.path.abspath(args.poscar), len(combo),
+        mode_tag="nanoparticle" if system.nano else "bulk" if system.bulk else system.mode, pair_type=pair, dedup_hash=h,
         counts=counts, host=args.host_cation,
         proxy=args.proxy_cation, anion=args.anion,
         vac_combo=combo, info_layers=system.info, face_fn=system.face,
@@ -409,6 +456,7 @@ def _provenance(args, system, cluster_vac, vac_clusters):
         after=[f"# r_nn={system.r_nn} r_nnn={system.r_nnn} "
                f"layer_tol={'auto' if args.layer_tol is None else args.layer_tol}",
                (f"# particle_centered=yes min_vacuum_gap={system.vacuum:.2f}A" if system.nano
+                else "# bulk=yes periodic=xyz" if system.bulk
                 else f"# slab_centered=yes vacuum={system.vacuum:.2f}A")]
               + ([f"# cluster_vac={cluster_vac} vac_samples={args.vac_samples} seed={args.seed} "
                   f"est_symmetry_unique_sets={vac_clusters['total']:.4g}"] if cluster_vac else []))
@@ -470,7 +518,8 @@ def run_general(args):
 
     seen, cid = set(), 0
     breakdown_layers = {}
-    n_red = args.red_per_vac * args.nvac
+    n_total = args.nvac + len(system.fixed)
+    n_red = args.red_per_vac * n_total
     n_skip_pool = n_skip_strata = 0
 
     t_start = time.time()

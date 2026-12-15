@@ -36,7 +36,10 @@ def provenance_header(args, dedup, n_symops, before=(), after=()):
     `parse_config_provenance` reads `dedup=... symprec=`, `n_symops=` and
     `red_per_vac=` back from here.
     """
-    system = ["# system=nanoparticle"] if getattr(args, "nanoparticle", False) else []
+    system = (["# system=nanoparticle"] if getattr(args, "nanoparticle", False)
+              else ["# system=bulk"] if getattr(args, "bulk", False) else [])
+    if getattr(args, "fixed_vac", None):
+        system.append(f"# fixed_vac={','.join(str(i) for i in args.fixed_vac)}")
     dop = get_dopants(args)
     if dop:
         system.append(f"# dopants={','.join(dop)}")
@@ -247,8 +250,8 @@ def parse_config_provenance(path):
     """Read the run parameters recorded in the header of a config_info.txt.
 
     Returns a dict with whichever of these keys are present: `symprec`,
-    `n_symops`, `r_nn`, `r_nnn`, `red_per_vac`, `system` ("nanoparticle" when the
-    run used --nanoparticle; absent for slabs), `dopants` (tuple of species, when the
+    `n_symops`, `r_nn`, `r_nnn`, `red_per_vac`, `system` ("nanoparticle" or "bulk" when the
+    run used --nanoparticle or --bulk; absent for slabs), `dopants` (tuple of species, when the
     run used --dopant). `red_per_vac` falls back to
     (number of reduced cations) / (number of vacancies) for files written
     before it was recorded in the header.

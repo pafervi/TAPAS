@@ -69,6 +69,22 @@ below the surface (from the host-anion coordination, so --vac-layers works as fo
 a slab, do not apply. In refine and cluster the option is read back from the
 config_info.txt of the enumerate run.
 
+BULK CRYSTALS (--bulk, any subcommand). The input is a fully periodic crystal (no vacuum)
+instead of a slab. There are no faces or layers: every anion site is one group ("bulk"),
+selected by any --vac-layers value, distances use the minimum image in the three
+directions and the symmetry group is the space group of the cell. In refine and cluster the
+option is read back from the config_info.txt of the enumerate run. Use a cell whose
+perpendicular heights are at least twice r_nnn, so that a shell does not see the same atom
+through two periodic images (a warning is printed otherwise).
+
+FIXED VACANCIES (--fixed-vac IDX [IDX ...], enumerate). Anion sites that are empty in every
+configuration, for example the vacancies that define a sub-stoichiometric phase whose
+anion sublattice has been completed in the input POSCAR. They are not candidates for
+the --nvac vacancies enumerated on top of them (--nvac 0 keeps only the fixed set), they
+count as vacancies for the number of reduced cations (--red-per-vac each), the filters
+and the symmetry deduplication, and config_info.txt lists all of them, so refine and
+cluster treat the whole set as the fixed vacancy set.
+
 Output in all modes: one subfolder per unique configuration containing POSCAR
 (vacancies removed, reduced sites substituted as proxy cation) and config_info.txt
 (provenance, vacancy indices with xyz, reduced-cation indices with shell labels
@@ -159,6 +175,17 @@ _define("Geometry and symmetry", "--nanoparticle", action="store_true",
                         "non-periodic distances, anion depth classes (surf / subsurf / inner_N) "
                         "instead of z layers, no top/bottom faces. In refine / cluster it is "
                         "taken from the config_info.txt of the general run")
+_define("Geometry and symmetry", "--bulk", action="store_true",
+                   help="the POSCAR is a fully periodic bulk crystal (no vacuum), not a slab: no "
+                        "faces or layers (every anion site is tagged bulk), minimum image in the "
+                        "three directions. In refine / cluster it is taken from the "
+                        "config_info.txt of the general run")
+_define("Enumeration (general mode)", "--fixed-vac", type=int, nargs="+", default=None, metavar="IDX",
+                   help="[general] anion atom indices (base 0, in the input POSCAR) that are empty in "
+                        "every configuration, e.g. the vacancies of a sub-stoichiometric phase whose "
+                        "anion sublattice was completed in the POSCAR. Not candidates for --nvac; they "
+                        "count as vacancies for the reduced cations and the dedup; --nvac 0 keeps only "
+                        "this set")
 _define("Geometry and symmetry", "--r-nn", type=float, default=None,
                    help="first host-anion shell radius (A); auto if omitted")
 _define("Geometry and symmetry", "--r-nnn", type=float, default=None,
@@ -234,14 +261,14 @@ MODE_FLAGS = {
     "enumerate": SPECIES + [
         "--nvac", "--mode", "--vac-layers", "--max-red-combos", "--min-vac-dist",
         "--max-bonds-lost", "--min-bonds-lost", "--face-band", "--cluster-vac",
-        "--vac-samples", "--no-proxy", "--red-shell", "--red-per-vac", "--seed",
+        "--vac-samples", "--no-proxy", "--fixed-vac", "--bulk", "--red-shell", "--red-per-vac", "--seed",
         "--nanoparticle", "--r-nn", "--r-nnn", "--layer-tol", "--host-coord", "--symprec",
         "--force"] + OUTPUT,
     "refine": SPECIES + [
-        "--red-per-vac", "--min-red-dist", "--nanoparticle", "--symprec",
+        "--red-per-vac", "--min-red-dist", "--nanoparticle", "--bulk", "--symprec",
         "--balanced", "--dedup-local", "--pair-samples-per-type"] + OUTPUT,
     "cluster": SPECIES + [
-        "--red-shell", "--red-per-vac", "--seed", "--min-red-dist", "--nanoparticle",
+        "--red-shell", "--red-per-vac", "--seed", "--min-red-dist", "--nanoparticle", "--bulk",
         "--symprec", "--nsamples", "--holdout", "--exhaustive-max", "--no-balanced",
         "--no-r2-diagnostic", "--strata", "--layer-gap", "--bin-scale"] + OUTPUT,
 }
@@ -317,8 +344,14 @@ def _deprecation_notice(args):
 
 
 def _check_enumerate(args):
-    if args.nvac < 1:
-        die("--nvac must be >= 1")
+    if args.nvac < 0 or (args.nvac == 0 and not args.fixed_vac):
+        die("--nvac must be >= 1 (0 is allowed only with --fixed-vac)")
+    if args.fixed_vac and args.cluster_vac is not None:
+        die("--cluster-vac cannot be combined with --fixed-vac")
+    if args.fixed_vac and len(set(args.fixed_vac)) != len(args.fixed_vac):
+        die("--fixed-vac lists an index twice")
+    if args.nanoparticle and args.bulk:
+        die("--nanoparticle and --bulk exclude each other")
     if args.cluster_vac is not None and args.cluster_vac < 2:
         die("--cluster-vac must be >= 2")
     if args.min_bonds_lost is not None:

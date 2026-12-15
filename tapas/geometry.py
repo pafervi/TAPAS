@@ -51,7 +51,37 @@ def _center_particle(atoms, min_gap=6.0):
     return atoms, min(gaps_A)
 
 
-def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=False, dopants=()):
+def _check_bulk(atoms, min_vacuum=6.0):
+    """Return a periodic copy of a bulk crystal and (vacuum = 0.0).
+
+    Warns when the cell has an empty gap of at least `min_vacuum` A along an axis (the
+    structure then looks like a slab or a particle) and when the cell is so small that
+    the host-anion shells would see the same atom through several periodic images."""
+    atoms = atoms.copy()
+    atoms.pbc = True
+    cell = atoms.cell.array
+    vol = abs(np.linalg.det(cell))
+    frac = atoms.cell.scaled_positions(atoms.positions) % 1.0
+    for ax in range(3):
+        j, k = [i for i in range(3) if i != ax]
+        height = vol / np.linalg.norm(np.cross(cell[j], cell[k]))
+        f = np.sort(frac[:, ax])
+        gap = float(np.diff(np.append(f, f[0] + 1.0)).max() * height)
+        if gap >= min_vacuum:
+            warn(f"--bulk: empty gap of {gap:.1f} A along axis {'abc'[ax]}; the structure looks "
+                 "like a slab or a particle, not a bulk crystal")
+    return atoms, 0.0
+
+
+def cell_heights(atoms):
+    """Perpendicular height of the cell along each axis (A)."""
+    cell = atoms.cell.array
+    vol = abs(np.linalg.det(cell))
+    return [vol / np.linalg.norm(np.cross(cell[(i + 1) % 3], cell[(i + 2) % 3])) for i in range(3)]
+
+
+def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=False, dopants=(),
+                        bulk=False):
     """Validate the structure contains the expected species and re-center it so
     the vacuum gap lies at the cell boundary along z (slab) or around the
     particle in the three directions (nanoparticle).
@@ -79,6 +109,9 @@ def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=Fal
         Zr-doped CeO2). They are accepted without warning; they are never vacancy
         neighbours to be reduced, but they take part in the radii calibration and in
         the coordination check (see `cation_indices`).
+    bulk : bool
+        The structure is a fully periodic crystal (no vacuum). It is returned unchanged
+        (periodic in the three directions); `vacuum` is 0.0.
 
     Returns
     -------
@@ -101,8 +134,12 @@ def validate_and_center(atoms, host, proxy, anion, strict=True, nanoparticle=Fal
         if strict and d not in syms:
             warn(f"--dopant {d} is not present in the structure")
 
+    if nanoparticle and bulk:
+        die("--nanoparticle and --bulk exclude each other")
     if nanoparticle:
         return _center_particle(atoms)
+    if bulk:
+        return _check_bulk(atoms)
 
     c = atoms.cell[2, 2]
     if (abs(atoms.cell[2, 0]) > 1e-3 or abs(atoms.cell[2, 1]) > 1e-3
@@ -190,6 +227,13 @@ def classify_anion_layers(atoms, anion, layer_tol=None):
     return info, layers
 
 
+def classify_anion_bulk(atoms, anion):
+    """Same output as `classify_anion_layers` for a bulk crystal: no surfaces, so every
+    anion site is in one group tagged "bulk"."""
+    idx = [a.index for a in atoms if a.symbol == anion]
+    return {i: (0, "bulk") for i in idx}, [idx]
+
+
 def _anion_depth(atoms, host, anion, r_nn, dopants=()):
     """Cation-anion bond matrix and the depth of every anion of an isolated particle.
 
@@ -270,7 +314,7 @@ def cation_depth_labels(atoms, host, anion, r_nn, dopants=()):
 def layer_tag_allowed(tag, keys):
     """True if the anion layer tag (surf_*, subsurf_*, inner_*) belongs to one of
     the --vac-layers groups in `keys`."""
-    return any(tag.startswith(k) for k in keys)
+    return tag == "bulk" or any(tag.startswith(k) for k in keys)
 
 
 def suggest_radii(atoms, host, anion, dopants=()):
@@ -348,6 +392,10 @@ def shells_for_vacancy(atoms, o_index, r_nn, r_nnn, host):
 
 def xy_distances(cell, p, q, periodic=True):
     """Distance matrix (len(p) x len(q)), minimum image in x and y only (slab with
-    the surface normal along z), or plain distances with `periodic=False`
-    (isolated particle)."""
-    return get_distances(p, q, cell=cell, pbc=[True, True, False] if periodic else False)[1]
+    the surface normal along z), plain distances with `periodic=False` (isolated particle),
+    or minimum image in the three directions with `periodic="bulk"` (bulk crystal)."""
+    if periodic == "bulk":
+        pbc = True
+    else:
+        pbc = [True, True, False] if periodic else False
+    return get_distances(p, q, cell=cell, pbc=pbc)[1]

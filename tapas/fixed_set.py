@@ -1,6 +1,6 @@
 """Input shared by the refinement and cluster modes: a fixed vacancy set read
 from the config_info.txt of a previous run, plus the pristine slab (or
-nanoparticle)."""
+nanoparticle, or bulk crystal)."""
 
 import os
 from dataclasses import dataclass, field
@@ -68,6 +68,12 @@ def load_fixed_vacancy_set(args):
     elif getattr(args, "nanoparticle", False) and recorded_system != "nanoparticle":
         warn("--nanoparticle given, but config_info.txt does not record a nanoparticle run: "
              "its NN/NNN pools were built for a slab.")
+    if recorded_system == "bulk" and not getattr(args, "bulk", False):
+        args.bulk = True
+        print("  system = bulk (from config_info.txt)")
+    elif getattr(args, "bulk", False) and recorded_system != "bulk":
+        warn("--bulk given, but config_info.txt does not record a bulk run: "
+             "its NN/NNN pools were built for a slab.")
     recorded_dopants = prov.get("dopants", ())
     if not get_dopants(args) and recorded_dopants:
         args.dopant = list(recorded_dopants)
@@ -87,10 +93,12 @@ def load_fixed_vacancy_set(args):
 
     atoms = read(poscar_path)
     nano = getattr(args, "nanoparticle", False)
+    bulk = getattr(args, "bulk", False)
     atoms, vacuum = validate_and_center(atoms, args.host_cation, args.proxy_cation,
                                         args.anion, strict=False, nanoparticle=nano,
-                                        dopants=get_dopants(args))
-    print(f"  {'Nanoparticle' if nano else 'Slab'}: {atoms.get_chemical_formula()}  |  "
-          f"{'smallest vacuum gap' if nano else 'vacuum'}: {vacuum:.2f} A")
+                                        dopants=get_dopants(args), bulk=bulk)
+    print(f"  {'Nanoparticle' if nano else 'Bulk' if bulk else 'Slab'}: "
+          f"{atoms.get_chemical_formula()}"
+          + ("" if bulk else f"  |  {'smallest vacuum gap' if nano else 'vacuum'}: {vacuum:.2f} A"))
     print(f"  Fixed vacancies ({n_vac}): {args.anion} indices {vac_indices}")
     return FixedVacancySet(atoms, poscar_path, vacuum, n_vac, vac_indices, pools, prov)

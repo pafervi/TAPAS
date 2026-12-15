@@ -15,6 +15,7 @@ The defaults target fluorite-type oxides such as CeO2 (one O vacancy releases tw
 [How it works](#how-it-works) ·
 [Doped structures](#doped-structures---dopant) ·
 [Nanoparticles](#nanoparticles---nanoparticle) ·
+[Bulk crystals](#bulk-crystals---bulk-and-fixed-vacancies---fixed-vac) ·
 [Output format](#output-format) ·
 [Arguments](#arguments) ·
 [Notes](#notes) ·
@@ -419,6 +420,30 @@ Practical points:
 - The option is recorded in the provenance header of every `config_info.txt` (`# system=nanoparticle`). `refine` and `cluster` read it back, so it does not have to be repeated there.
 - The anion coordination of the surface sites is lower than in the bulk by construction, so `--host-coord` (the coordination check of the eligible sites) is normally left unset.
 
+## Bulk crystals (`--bulk`) and fixed vacancies (`--fixed-vac`)
+
+With `--bulk` the POSCAR is read as a **fully periodic crystal** (no vacuum), in any of the three modes:
+
+| Step | Slab (default) | `--bulk` |
+|---|---|---|
+| Validation | vacuum gap of at least 6 A along z | none; a warning is printed if the cell has an empty gap of 6 A or more (it looks like a slab or a particle) and if a cell height is below `2 x r_nnn` (a shell would see one atom through two periodic images: use a supercell) |
+| Distances | minimum image in x and y | minimum image in the three directions |
+| Anion classes for `--vac-layers` | z layers | one group, tag `bulk`, selected by any `--vac-layers` value |
+| Faces | `--mode`, `--face-band` | not applicable (`--mode` is ignored with a warning) |
+| Cluster-mode descriptor | reduced cations per z layer | one layer |
+| Symmetry | space group of the slab | space group of the cell (spglib) |
+
+`--fixed-vac IDX [IDX ...]` (enumerate) lists anion atoms (base 0, indices in the input POSCAR) that are **empty in every configuration**: for example the vacancies that define a sub-stoichiometric phase whose anion sublattice has been completed in the POSCAR. The fixed sites are not candidates for the `--nvac` vacancies enumerated on top of them (`--nvac 0` keeps only the fixed set); they count as vacancies for the number of reduced cations (`--red-per-vac` each), for `--min-vac-dist`, `--min/--max-bonds-lost` and for the symmetry deduplication, and `config_info.txt` lists the whole vacancy set, so `refine` and `cluster` treat it as one fixed set. It works for slabs, bulks and nanoparticles.
+
+```bash
+# sub-stoichiometric bulk with its O sublattice completed (the last 16 O atoms are the phase vacancies)
+python tapas.py enumerate POSCAR_bulk_filled --bulk --fixed-vac 152 153 154 155 156 157 158 159 \
+       160 161 162 163 164 165 166 167 --nvac 1 --symprec 0.15 --out sets_extra_vac
+python tapas.py cluster sets_extra_vac/cfg_00000 -k 50      # Ce3+ arrangements of that vacancy set
+```
+
+The option is recorded in the provenance header (`# system=bulk`, `# fixed_vac=...`); `refine` and `cluster` read `--bulk` back from it.
+
 ## Output format
 
 ### `summary.csv`
@@ -503,7 +528,7 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 
 | Argument | Default | Description |
 |---|---|---|
-| `--nvac` | `1` | Number of vacancies per configuration. |
+| `--nvac` | `1` | Number of vacancies per configuration (with `--fixed-vac`, enumerated on top of the fixed ones; 0 is then allowed). |
 | `--vac-layers` | `surf,subsurf` | Comma-separated list of anion layer groups eligible for vacancies. Valid keys: `surf` (outermost anion layers on both faces), `subsurf` (second anion layer on both faces), `inner` (all remaining layers). |
 | `--mode` | `all` | Face constraint for vacancy sets. `all`: no constraint. `same_face`: all vacancies must be on the same face (top or bottom). `both_faces`: the set must include at least one vacancy on each face. Ignored with `--nanoparticle`. |
 | `--min-vac-dist` | `0.0` | Minimum vacancy-to-vacancy distance in Angstrom. Vacancy sets with any pair closer than this are discarded. `0` disables the filter. |
@@ -534,7 +559,9 @@ This file is the input used by the refinement mode to reconstruct the vacancy se
 |---|---|---|
 | `--symprec` | `1e-3` | spglib symmetry tolerance in Angstrom. Raise to `0.01` or `0.05` for pre-relaxed slabs where atomic positions are not exactly on symmetry sites. In `refine` and `cluster` the default is the value recorded in the input `config_info.txt`, so refinement uses the same symmetry group as the general run. |
 | `--nanoparticle` | off | The POSCAR is an isolated nanoparticle in a box (vacuum in the three directions), not a slab: centred, non-periodic distances, anion depth classes `surf` / `subsurf` / `inner_N` instead of z layers, no top/bottom faces. Read back from `config_info.txt` in `refine` and `cluster`. See [Nanoparticles](#nanoparticles---nanoparticle). |
-| `--layer-tol` | auto | z threshold in Angstrom to separate anion layers. Adaptive by default. Ignored with `--nanoparticle`. |
+| `--bulk` | off | The POSCAR is a fully periodic bulk crystal (no vacuum): no faces or layers (every anion site is tagged `bulk`), minimum image in the three directions. Read back from `config_info.txt` in `refine` and `cluster`. See [Bulk crystals](#bulk-crystals---bulk-and-fixed-vacancies---fixed-vac). |
+| `--fixed-vac` | none | `enumerate`: anion atom indices (base 0) that are empty in every configuration (e.g. the vacancies of a sub-stoichiometric phase with its anion sublattice completed in the POSCAR). Not candidates for `--nvac`; counted as vacancies for the reduced cations, the filters and the dedup. `--nvac 0` keeps only this set. |
+| `--layer-tol` | auto | z threshold in Angstrom to separate anion layers. Adaptive by default. Ignored with `--nanoparticle` and `--bulk`. |
 | `--face-band` | `0.5` | Half-width in Angstrom of the neutral central band along z. Anion sites within this distance of the slab midplane are assigned face `mid` and are not counted as top or bottom for `--mode same_face` / `both_faces`. Ignored with `--nanoparticle`. |
 
 ### Refinement mode

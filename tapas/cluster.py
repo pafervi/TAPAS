@@ -150,6 +150,11 @@ def run_cluster(args):
         kwargs.update(layer_gap=None, periodic=False,
                       layer_labels=cation_depth_labels(atoms, args.host_cation, args.anion, r_nn,
                                                        get_dopants(args)))
+    elif getattr(args, "bulk", False):
+        # bulk crystal: minimum image in the three directions, no z layers
+        if args.layer_gap is not None:
+            warn("--layer-gap is ignored with --bulk (there are no layers)")
+        kwargs.update(layer_gap=None, periodic="bulk", layer_labels=np.zeros(len(ce), int))
     dopants = get_dopants(args)
     if dopants:
         dop = np.flatnonzero(np.isin(atoms.get_chemical_symbols(), dopants))
